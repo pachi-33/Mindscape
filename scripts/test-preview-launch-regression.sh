@@ -34,6 +34,18 @@ check_dyld_failure() {
     echo "Verified static signatures and both slices; the launch gate caught dyld rejecting $library."
 }
 
+check_host_rejection() {
+    local slices=$1
+    check_static
+    if bash "$scripts/smoke-test-preview.sh" "$app" >"$log" 2>&1 ||
+       ! grep -Fxq "Unsupported ad-hoc hardened-runtime host signature: $slices" "$log"; then
+        cat "$log" >&2
+        echo "Expected the pre-launch signature check to reject $slices" >&2
+        exit 1
+    fi
+    echo "Verified pre-launch rejection of the ad-hoc hardened-runtime host for $slices."
+}
+
 # Verify the actual headless entry point and native environment before changing the disposable copy.
 check_static
 bash "$scripts/smoke-test-preview.sh" "$app"
@@ -41,20 +53,30 @@ bash "$scripts/smoke-test-preview.sh" "$app"
 # beta.8 signed the host ad hoc with hardened runtime, enabling library validation.
 # Give the disposable framework and host those flags without changing installed software.
 codesign --force --timestamp=none --sign - --options runtime "$framework"
+codesign --force --timestamp=none --sign - --options 0 "$app"
+cp "$host" "$work/allowed"
 codesign --force --timestamp=none --sign - --options runtime "$app"
-check_static
+cp "$host" "$work/rejected"
+check_host_rejection 'arm64, x86_64'
+
+# Check each signature independently, including when only the non-native slice is affected.
+for bad in arm64 x86_64; do
+    good=arm64
+    if [[ "$bad" == arm64 ]]; then good=x86_64; fi
+    lipo "$work/rejected" -thin "$bad" -output "$work/bad-slice"
+    lipo "$work/allowed" -thin "$good" -output "$work/good-slice"
+    lipo -create "$work/bad-slice" "$work/good-slice" -output "$work/mixed"
+    mv "$work/mixed" "$host"
+    check_host_rejection "$bad"
+done
+
 sparkle_load='@rpath/Sparkle.framework/Versions/B/Sparkle'
-if ! bash "$scripts/smoke-test-preview.sh" "$app" >"$log" 2>&1; then
-    check_dyld_failure "$sparkle_load"
-else
-    echo "This host permits the legacy signature combination."
-fi
 
 # Enforce an OS-independent regression control using an unresolved load command.
 # The real framework remains in the bundle, so the complete bundle still passes codesign.
 missing_load='@rpath/Missing.framework/Versions/B/Missing'
 install_name_tool -change "$sparkle_load" "$missing_load" "$host"
-codesign --force --timestamp=none --sign - "$app"
+codesign --force --timestamp=none --sign - --options 0 "$app"
 check_static
 if bash "$scripts/smoke-test-preview.sh" "$app" >"$log" 2>&1; then
     echo "Launch gate accepted an executable requiring $missing_load" >&2
