@@ -24,6 +24,7 @@ struct RenderSelection {
     var ghostLevels: [UUID: Int] = [:]
     var ghostAlpha: CGFloat = 0
     var alphaOverrides: [UUID: CGFloat] = [:]
+    var selectedNavigationLineID: UUID?
 }
 
 enum MapRenderer {
@@ -72,6 +73,26 @@ enum MapRenderer {
             alphaOverrides: selection.alphaOverrides,
             visibleRect: visibleRect
         )
+        if map.supportsNavigationLines, !map.navigationLines.isEmpty {
+            var frames = layout.frames
+            for id in selection.dragNodeIDs {
+                frames[id] = frames[id]?.offsetBy(dx: selection.dragOffset.width, dy: selection.dragOffset.height)
+            }
+            let visibleLines = NavigationLineGeometry.lines(in: map, frames: frames).filter { $0.bounds.intersects(visibleRect) }
+            func alpha(for line: NavigationLine) -> CGFloat {
+                let dim = selection.dimmed.contains(line.sourceID) || selection.dimmed.contains(line.targetID)
+                let fade = min(selection.alphaOverrides[line.sourceID] ?? 1, selection.alphaOverrides[line.targetID] ?? 1)
+                return (dim ? selection.dimAlpha : 1) * fade
+            }
+            for geometry in visibleLines {
+                geometry.drawCurve(in: context, theme: theme, selected: geometry.line.id == selection.selectedNavigationLineID,
+                                   alpha: alpha(for: geometry.line))
+            }
+            for geometry in visibleLines {
+                geometry.drawLabel(in: context, theme: theme, selected: geometry.line.id == selection.selectedNavigationLineID,
+                                   alpha: alpha(for: geometry.line))
+            }
+        }
         drawNodes(map: map, layout: layout, theme: theme, selection: selection, visibleRect: visibleRect)
     }
 

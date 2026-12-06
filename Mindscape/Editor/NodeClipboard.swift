@@ -5,6 +5,7 @@ struct NodeClipboardPayload: Codable, Sendable {
     var nodes: [MindNode]
     var rootIDs: [UUID]
     var sourceTitle: String
+    var navigationLines: [NavigationLine]?
 }
 
 /// 应用内的分支剪贴板：内存缓存 + 自定义 NSPasteboard 类型，

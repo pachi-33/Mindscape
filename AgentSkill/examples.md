@@ -34,6 +34,19 @@ mindscape node set <map> <node> --text "更新后的标题"
 mindscape map export <map> --format pdf --out ~/Desktop/plan.pdf
 ```
 
+## 导航线 reading path
+
+```bash
+mindscape map create "阅读路线" --layout logicRight
+mindscape map show <map-id>
+mindscape node add <map-id> --parent <root-id> --text "概念"
+mindscape node add <map-id> --parent <root-id> --text "实例"
+# Use the IDs returned for the two nodes above.
+mindscape line add <map-id> --from <concept-id> --to <example-id> --label "用实例验证"
+mindscape line set <map-id> <line-id> --direction both --bend-offset 48
+mindscape line show <map-id> <line-id>
+```
+
 ## UML sequence diagram
 
 ```bash

@@ -35,7 +35,7 @@ final class MapEditor {
     private var undoStack: [MindMap] = []
     private var redoStack: [MindMap] = []
     private var saveTask: Task<Void, Never>?
-    private var hasPendingSequenceSave = false
+    private var hasPendingSave = false
     private var lastAutoSnapshot = Date.distantPast
     private var lastTextEditID: UUID?
     private var lastTextEditAt = Date.distantPast
@@ -195,13 +195,59 @@ final class MapEditor {
             ?? map.rootID
         let wasFollowing = titleFollowsPrimaryHead
         mutate { map in
-            map.nodes.removeAll { toRemove.contains($0.id) }
+            map.removeNodes(withIDs: toRemove)
             refreshTitleIfFollowing(wasFollowing, in: &map)
         }
         selection = [fallback]
         if let focusNodeID, toRemove.contains(focusNodeID) {
             self.focusNodeID = nil
         }
+    }
+
+    // MARK: - Navigation lines
+
+    @discardableResult
+    func addNavigationLine(
+        from sourceID: UUID, to targetID: UUID, direction: NavigationLineDirection = .forward, label: String = ""
+    ) -> UUID? {
+        guard map.supportsNavigationLines, sourceID != targetID,
+              map.node(sourceID) != nil, map.node(targetID) != nil else { return nil }
+        let line = NavigationLine(sourceID: sourceID, targetID: targetID, direction: direction, label: label)
+        mutate { $0.navigationLines.append(line) }
+        return line.id
+    }
+
+    func updateNavigationLine(_ id: UUID, direction: NavigationLineDirection, label: String) {
+        guard map.supportsNavigationLines, let index = map.navigationLines.firstIndex(where: { $0.id == id }),
+              map.navigationLines[index].direction != direction || map.navigationLines[index].label != label else { return }
+        mutate { map in
+            map.navigationLines[index].direction = direction
+            map.navigationLines[index].label = label
+        }
+    }
+
+    func setNavigationLineBend(_ id: UUID, bendOffset: Double) {
+        guard bendOffset.isFinite else { return }
+        let offset = NavigationLine.clampedBendOffset(bendOffset)
+        guard map.supportsNavigationLines,
+              let index = map.navigationLines.firstIndex(where: { $0.id == id }),
+              map.navigationLines[index].bendOffset != offset else { return }
+        mutate { $0.navigationLines[index].bendOffset = offset }
+    }
+
+    func deleteNavigationLine(_ id: UUID) {
+        guard map.supportsNavigationLines, let index = map.navigationLines.firstIndex(where: { $0.id == id }) else { return }
+        mutate { $0.navigationLines.remove(at: index) }
+    }
+
+    /// The gateway flushes pending edits and persists its change before updating the open canvas.
+    func applySavedNavigationLines(_ lines: [NavigationLine], updatedAt: Date) {
+        if map.navigationLines != lines {
+            recordUndo()
+            map.navigationLines = lines
+            revision += 1
+        }
+        map.updatedAt = updatedAt
     }
 
     // MARK: - Copy / paste
@@ -423,7 +469,8 @@ final class MapEditor {
         for root in roots {
             collect(root)
         }
-        return NodeClipboardPayload(nodes: nodes, rootIDs: roots, sourceTitle: map.title)
+        let lines = map.navigationLines.filter { visited.contains($0.sourceID) && visited.contains($0.targetID) }
+        return NodeClipboardPayload(nodes: nodes, rootIDs: roots, sourceTitle: map.title, navigationLines: lines)
     }
 
     /// 把 payload 里的节点用新 ID 插进 map，rootParent 决定每个顶层节点挂到哪里
@@ -480,6 +527,15 @@ final class MapEditor {
             if isPayloadRoot {
                 newRoots.append(newID)
             }
+        }
+        for line in payload.navigationLines ?? [] {
+            guard let sourceID = idMap[line.sourceID], let targetID = idMap[line.targetID],
+                  sourceID != targetID, map.node(sourceID) != nil, map.node(targetID) != nil else { continue }
+            var copy = line
+            copy.id = UUID()
+            copy.sourceID = sourceID
+            copy.targetID = targetID
+            map.navigationLines.append(copy)
         }
         Self.assignMissingMindMapSides(in: &map)
         return newRoots
@@ -1291,15 +1347,18 @@ final class MapEditor {
     }
 
     private func mutate(undoable: Bool = true, _ body: (inout MindMap) -> Void) {
-        if undoable {
-            undoStack.append(map)
-            trim(&undoStack)
-            redoStack.removeAll()
-        }
+        if undoable { recordUndo() }
         body(&map)
         map.updatedAt = Date()
         revision += 1
         scheduleSave()
+    }
+
+    private func recordUndo() {
+        undoStack.append(map)
+        trim(&undoStack)
+        redoStack.removeAll()
+        lastTextEditID = nil
     }
 
     /// 标题是否还在跟随第一个头部节点（用户手动改名后就不再跟随）
@@ -1346,7 +1405,7 @@ final class MapEditor {
     // MARK: - Saving
 
     func scheduleSave() {
-        hasPendingSequenceSave = map.isSequence
+        hasPendingSave = true
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -1367,20 +1426,27 @@ final class MapEditor {
         saveTask?.cancel()
         saveTask = nil
         try store.save(map)
-        hasPendingSequenceSave = false
+        hasPendingSave = false
         maybeAutoSnapshot()
         onSaved?()
     }
 
     func flushPendingSequenceSave() throws {
-        guard hasPendingSequenceSave else { return }
+        guard map.isSequence else { return }
+        try flushPendingSave()
+    }
+
+    @discardableResult
+    func flushPendingSave() throws -> Bool {
+        guard hasPendingSave else { return false }
         try saveImmediately()
+        return true
     }
 
     func cancelPendingSave() {
         saveTask?.cancel()
         saveTask = nil
-        hasPendingSequenceSave = false
+        hasPendingSave = false
     }
 
     private func maybeAutoSnapshot() {
@@ -1429,9 +1495,7 @@ final class MapEditor {
     func restore(snapshot: SnapshotRecord) {
         guard let restored = try? store.loadSnapshot(snapshot.id), restored.isSequence == map.isSequence else { return }
         try? store.addSnapshot(map, name: String(localized: "恢复前"), kind: "manual")
-        undoStack.append(map)
-        trim(&undoStack)
-        redoStack.removeAll()
+        recordUndo()
 
         var next = restored
         next.id = map.id

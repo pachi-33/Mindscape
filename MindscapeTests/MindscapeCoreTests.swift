@@ -32,6 +32,154 @@ final class MindscapeCoreTests: XCTestCase {
         }
     }
 
+    func testNavigationLinesSurviveReloadAndBranchDeletionUndo() throws {
+        let (editor, store) = try makeEditor()
+        let root = editor.map.rootID
+        let branch = try XCTUnwrap(editor.map.children(of: root).first)
+        let leaf = try XCTUnwrap(editor.map.children(of: branch.id).first)
+        XCTAssertNil(editor.addNavigationLine(from: root, to: leaf.id))
+        editor.setLayout(.logicRight)
+        XCTAssertNil(editor.addNavigationLine(from: leaf.id, to: leaf.id))
+        XCTAssertNil(editor.addNavigationLine(from: UUID(), to: leaf.id))
+        let id = try XCTUnwrap(editor.addNavigationLine(from: root, to: leaf.id, label: "先看这里"))
+        editor.updateNavigationLine(id, direction: .reverse, label: "回顾")
+        let beforeBend = editor.undoCount
+        editor.setNavigationLineBend(id, bendOffset: -75)
+        editor.setNavigationLineBend(id, bendOffset: -75)
+        editor.setNavigationLineBend(id, bendOffset: .nan)
+        XCTAssertEqual(editor.undoCount, beforeBend + 1)
+        editor.undo()
+        XCTAssertEqual(editor.map.navigationLines.first?.bendOffset, 0)
+        editor.redo()
+        let line = NavigationLine(id: id, sourceID: root, targetID: leaf.id, direction: .reverse, label: "回顾", bendOffset: -75)
+        XCTAssertEqual(editor.map.navigationLines, [line])
+        try editor.flushPendingSave()
+        XCTAssertEqual(try store.load(id: editor.map.id)?.navigationLines, [line])
+
+        editor.setLayout(.tree)
+        XCTAssertFalse(editor.map.supportsNavigationLines)
+        editor.setLayout(.logicLeft)
+        XCTAssertEqual(editor.map.navigationLines, [line])
+        editor.delete(id: branch.id)
+        XCTAssertTrue(editor.map.navigationLines.isEmpty)
+        editor.undo()
+        XCTAssertEqual(editor.map.navigationLines, [line])
+        editor.deleteNavigationLine(id)
+        XCTAssertTrue(editor.map.navigationLines.isEmpty)
+        XCTAssertNotNil(editor.map.node(leaf.id))
+        editor.undo()
+        XCTAssertEqual(editor.map.navigationLines, [line])
+    }
+
+    func testCrossBranchNavigationLineTracksReorderedEndpointsThroughJSONImport() throws {
+        let (editor, _) = try makeEditor()
+        editor.setLayout(.logicLeft)
+        let branches = editor.map.children(of: editor.map.rootID)
+        let source = try XCTUnwrap(editor.map.children(of: branches[0].id).first)
+        let target = try XCTUnwrap(editor.map.children(of: branches[1].id).first)
+        let sibling = try XCTUnwrap(editor.map.children(of: branches[2].id).first)
+        let nodesBefore = editor.map.nodes
+        let id = try XCTUnwrap(editor.addNavigationLine(from: source.id, to: target.id,
+                                                        direction: .both, label: "从定义读到例子"))
+        editor.setNavigationLineBend(id, bendOffset: -56)
+        XCTAssertEqual(editor.map.nodes, nodesBefore)
+        let line = try XCTUnwrap(editor.map.navigationLines.first)
+        let before = LayoutEngine.layout(editor.map)
+        editor.move(id: source.id, to: branches[2].id)
+        editor.reorder(id: source.id, relativeTo: sibling.id, after: false)
+        XCTAssertEqual(editor.map.children(of: branches[2].id).first?.id, source.id)
+        let after = LayoutEngine.layout(editor.map)
+        XCTAssertNotEqual(after.frames[source.id], before.frames[source.id])
+        XCTAssertEqual(NavigationLineGeometry.lines(in: editor.map, frames: after.frames).first?.line, line)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try ExportService.makeData(map: editor.map, format: .json).write(to: url)
+        let imported = try MapImporter.load(url: url, themeID: "paper", layout: .mindMap)
+        XCTAssertNotEqual(imported.id, editor.map.id)
+        XCTAssertEqual(imported.layout, .logicLeft)
+        XCTAssertEqual(imported.navigationLines, [line])
+        let store = try DocumentStore(inMemory: true)
+        let reopened = MapEditor(map: imported, store: store)
+        reopened.updateNavigationLine(id, direction: .reverse, label: "")
+        try reopened.flushPendingSave()
+        var edited = line
+        edited.direction = .reverse
+        edited.label = ""
+        XCTAssertEqual(try store.load(id: imported.id)?.navigationLines, [edited])
+        XCTAssertEqual(editor.map.navigationLines, [line])
+    }
+
+    func testLegacyMapsDecodeWithoutNavigationLines() throws {
+        let map = MindMap.blank(layout: .logicLeft)
+        let json = try JSONEncoder().encode(map)
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: json) as? [String: Any])
+        object.removeValue(forKey: "navigationLines")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+        XCTAssertEqual(try JSONDecoder().decode(MindMap.self, from: legacy), map)
+        let line = NavigationLine(sourceID: UUID(), targetID: UUID())
+        var lineObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(line)) as? [String: Any])
+        lineObject.removeValue(forKey: "bendOffset")
+        let legacyLine = try JSONSerialization.data(withJSONObject: lineObject)
+        XCTAssertEqual(try JSONDecoder().decode(NavigationLine.self, from: legacyLine), line)
+    }
+
+    func testSavedNavigationLinesPreserveCurrentEditingStateAndUndoIndependently() throws {
+        let (editor, store) = try makeEditor()
+        editor.setLayout(.logicRight)
+        let leaf = try XCTUnwrap(editor.map.nodes.last)
+        editor.select(leaf.id)
+        editor.setText("本地修改", for: leaf.id)
+        try editor.flushPendingSave()
+        let fitToken = editor.fitToken
+        let centerToken = editor.centerToken
+        let undoCount = editor.undoCount
+        var saved = editor.map
+        saved.navigationLines = [NavigationLine(sourceID: saved.rootID, targetID: leaf.id)]
+        saved.updatedAt = Date()
+        try store.save(saved)
+        var editorSaves = 0
+        editor.onSaved = { editorSaves += 1 }
+        editor.applySavedNavigationLines(saved.navigationLines, updatedAt: saved.updatedAt)
+        editor.applySavedNavigationLines(saved.navigationLines, updatedAt: saved.updatedAt)
+        try editor.flushPendingSave()
+        XCTAssertEqual(editorSaves, 0)
+        XCTAssertEqual(editor.map, saved)
+        XCTAssertEqual(editor.selection, [leaf.id])
+        XCTAssertEqual(editor.fitToken, fitToken)
+        XCTAssertEqual(editor.centerToken, centerToken)
+        XCTAssertEqual(editor.undoCount, undoCount + 1)
+        editor.setText("继续编辑", for: leaf.id)
+        editor.undo()
+        XCTAssertEqual(editor.map, saved)
+        editor.undo()
+        XCTAssertEqual(editor.map.node(leaf.id)?.text, "本地修改")
+        XCTAssertTrue(editor.map.navigationLines.isEmpty)
+        editor.redo()
+        XCTAssertEqual(editor.map.navigationLines, saved.navigationLines)
+    }
+
+    func testDuplicatingBranchRemapsOnlyInternalNavigationLines() throws {
+        let (editor, _) = try makeEditor()
+        editor.setLayout(.logicLeft)
+        let root = editor.map.rootID
+        let branch = try XCTUnwrap(editor.map.children(of: root).first)
+        let leaf = try XCTUnwrap(editor.map.children(of: branch.id).first)
+        let original = try XCTUnwrap(editor.addNavigationLine(from: branch.id, to: leaf.id, direction: .both, label: "对照"))
+        editor.setNavigationLineBend(original, bendOffset: 56)
+        XCTAssertNotNil(editor.addNavigationLine(from: root, to: leaf.id))
+        editor.select(branch.id)
+        XCTAssertTrue(editor.duplicateSelection())
+        let copy = try XCTUnwrap(editor.selectedNodes.first)
+        XCTAssertEqual(editor.map.navigationLines.count, 3)
+        let line = try XCTUnwrap(editor.map.navigationLines.first { $0.sourceID == copy.id })
+        XCTAssertNotEqual(line.id, original)
+        XCTAssertEqual(editor.map.node(line.targetID)?.parentID, copy.id)
+        XCTAssertEqual(line.direction, .both)
+        XCTAssertEqual(line.label, "对照")
+        XCTAssertEqual(line.bendOffset, 56)
+    }
+
     func testEditorAddEditUndoRedo() throws {
         let (editor, _) = try makeEditor()
         let root = editor.map.rootID
@@ -2384,6 +2532,88 @@ extension MindscapeFeatureTests {
     func testLogicMapsDragInsertsBetweenSiblingsAndAtBothEnds() throws {
         try assertSiblingInsertions(layout: .logicLeft)
         try assertSiblingInsertions(layout: .logicRight)
+    }
+
+    func testCanvasConnectsNodesAndCommitsOnlyTheFinalBend() throws {
+        let map = MindMap.blank(layout: .logicRight)
+        let editor = MapEditor(map: map, store: try DocumentStore(inMemory: true))
+        let source = map.rootID
+        let target = try XCTUnwrap(editor.addChild(to: source))
+        let canvas = MindCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        canvas.attach(editor: editor, theme: editor.theme)
+        let window = canvas.attachToTestWindow()
+        let frames = LayoutEngine.layout(editor.map).frames
+        func event(_ type: NSEvent.EventType, at world: CGPoint, clicks: Int = 1) throws -> NSEvent {
+            let point = canvas.convert(canvas.worldToView(world), to: nil)
+            return try XCTUnwrap(mouseEvent(type, at: point, in: window, clickCount: clicks))
+        }
+        let start = try XCTUnwrap(frames[source]).center
+        let end = try XCTUnwrap(frames[target]).center
+        canvas.beginNavigationLine()
+        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
+        canvas.mouseDown(with: try event(.leftMouseDown, at: start))
+        XCTAssertTrue(editor.map.navigationLines.isEmpty)
+        canvas.mouseDown(with: try event(.leftMouseDown, at: end))
+        let created = try XCTUnwrap(editor.map.navigationLines.first)
+        XCTAssertEqual(created.sourceID, source)
+        XCTAssertEqual(created.targetID, target)
+        XCTAssertEqual(canvas.navigationLineTool.selectedID, created.id)
+        let shape = try XCTUnwrap(NavigationLineGeometry.lines(in: editor.map, frames: frames).first)
+        let handle = shape.handleCenter
+        let moved = CGPoint(x: handle.x + 48 * shape.bendNormal.dx, y: handle.y + 48 * shape.bendNormal.dy)
+        canvas.mouseDown(with: try event(.leftMouseDown, at: handle))
+        canvas.mouseDragged(with: try event(.leftMouseDragged, at: moved))
+        XCTAssertEqual(editor.map.navigationLines.first?.bendOffset, 0)
+        canvas.mouseUp(with: try event(.leftMouseUp, at: moved))
+        XCTAssertEqual(try XCTUnwrap(editor.map.navigationLines.first?.bendOffset), 48, accuracy: 0.01)
+        editor.undo()
+        XCTAssertEqual(editor.map.navigationLines, [created])
+
+        canvas.mouseDown(with: try event(.leftMouseDown, at: handle, clicks: 2))
+        XCTAssertTrue(canvas.navigationLineTool.isEditing)
+        canvas.keyDown(with: try XCTUnwrap(keyEvent("\u{7f}", keyCode: 51, in: window)))
+        XCTAssertTrue(editor.map.navigationLines.isEmpty)
+        XCTAssertEqual(editor.map.node(target)?.parentID, source)
+        canvas.beginNavigationLine(from: source)
+        canvas.keyDown(with: try XCTUnwrap(keyEvent("\u{1b}", keyCode: 53, in: window)))
+        XCTAssertEqual(canvas.navigationLineTool.placement, .idle)
+    }
+
+    func testConfiguredMarqueeModifierDragFromNavigationStrokeAddsNodesWithoutBending() throws {
+        let shortcuts = ShortcutStore.shared
+        let previous = shortcuts.selectionModifier
+        defer { shortcuts.setSelectionModifier(previous) }
+
+        for modifier in SelectionModifier.allCases {
+            shortcuts.setSelectionModifier(modifier)
+            let root = MindNode(text: "Root")
+            let source = MindNode(parentID: root.id, text: "First")
+            let target = MindNode(parentID: root.id, text: "Second", order: 1)
+            let line = NavigationLine(sourceID: source.id, targetID: target.id)
+            let map = MindMap(nodes: [root, source, target], layout: .logicRight, navigationLines: [line])
+            let editor = MapEditor(map: map, store: try DocumentStore(inMemory: true))
+            editor.select(root.id)
+            let canvas = MindCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+            canvas.attach(editor: editor, theme: editor.theme)
+            let window = canvas.attachToTestWindow()
+            let frames = LayoutEngine.layout(map).frames
+            let stroke = try XCTUnwrap(NavigationLineGeometry.lines(in: map, frames: frames).first).midpoint
+            let end = try XCTUnwrap(frames[target.id]).center
+            func event(_ type: NSEvent.EventType, at world: CGPoint) throws -> NSEvent {
+                let point = canvas.convert(canvas.worldToView(world), to: nil)
+                return try XCTUnwrap(mouseEvent(type, at: point, in: window, modifiers: modifier.flag))
+            }
+
+            let history = editor.undoCount
+            canvas.mouseDown(with: try event(.leftMouseDown, at: stroke))
+            XCTAssertEqual(editor.selection, [root.id])
+            canvas.mouseDragged(with: try event(.leftMouseDragged, at: end))
+            canvas.mouseUp(with: try event(.leftMouseUp, at: end))
+            XCTAssertEqual(editor.selection, [root.id, target.id])
+            XCTAssertNil(canvas.navigationLineTool.selectedID)
+            XCTAssertEqual(editor.map.navigationLines, [line])
+            XCTAssertEqual(editor.undoCount, history)
+        }
     }
 
     private func assertSiblingInsertions(layout: MapLayout) throws {

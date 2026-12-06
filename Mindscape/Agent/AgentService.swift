@@ -9,7 +9,8 @@ final class AgentService {
     private let skillInstaller: AgentSkillInstaller?
     private let openAPIData: Data?
     private let skillData: Data?
-    private let beforeReadingSequence: (UUID) throws -> Void
+    private let onNavigationLinesChange: (MindMap) -> Void
+    private let flushPendingDocument: (UUID) throws -> Bool
 
     init(
         store: DocumentStore,
@@ -17,7 +18,8 @@ final class AgentService {
         skillInstaller: AgentSkillInstaller? = AgentSkillInstaller(),
         openAPIData: Data? = AgentResources.data(named: "openapi", extension: "json"),
         skillData: Data? = AgentResources.data(named: "SKILL", extension: "md"),
-        beforeReadingSequence: @escaping (UUID) throws -> Void = { _ in },
+        flushPendingDocument: @escaping (UUID) throws -> Bool = { _ in false },
+        onNavigationLinesChange: ((MindMap) -> Void)? = nil,
         onChange: @escaping (UUID?) -> Void
     ) {
         self.store = store
@@ -25,7 +27,8 @@ final class AgentService {
         self.skillInstaller = skillInstaller
         self.openAPIData = openAPIData
         self.skillData = skillData
-        self.beforeReadingSequence = beforeReadingSequence
+        self.flushPendingDocument = flushPendingDocument
+        self.onNavigationLinesChange = onNavigationLinesChange ?? { map in onChange(map.id) }
         self.onChange = onChange
     }
 
@@ -74,6 +77,8 @@ final class AgentService {
             return try listMaps(request)
         case ("GET", "maps") where parts.count == 3:
             return try showMap(parts: parts)
+        case ("GET", "maps") where parts.count >= 4 && parts[3] == "navigation-lines":
+            return try mapAction(request, parts: parts)
         case ("POST", "maps") where parts.count == 2:
             return try createMap(request)
         case ("POST", "maps") where parts.count >= 4:
@@ -210,7 +215,7 @@ final class AgentService {
     private func showMap(parts: [String]) throws -> AgentHTTPResponse {
         guard parts.count == 3 else { throw AgentAPIError.notFound("导图 ID 缺失") }
         let id = try AgentPath.uuid(parts[2], name: "mapId")
-        let map = try syncOpenSequence(loadMap(id))
+        let map = try syncOpenDocument(loadMap(id))
         let folderID = try store.list(includeDeleted: true).first(where: { $0.id == id })?.folderID
         return .json(AgentSuccessEnvelope(data: AgentMapDTO(map: map, folderID: folderID)))
     }
@@ -254,7 +259,7 @@ final class AgentService {
             destinationID = folderID
         }
 
-        map = try syncOpenSequence(map)
+        map = try syncOpenDocument(map)
         if let title { map.title = title }
         if let layout { map.layout = layout }
         if let theme = body.theme { map.rememberTheme(theme, isDark: isDark) }
@@ -288,6 +293,8 @@ final class AgentService {
         let action = parts[3]
 
         switch action {
+        case "navigation-lines":
+            return try navigationLineRoute(request, mapID: id, parts: parts)
         case "nodes":
             return try nodeRoute(request, mapID: id, parts: parts)
         case "export":
@@ -296,6 +303,68 @@ final class AgentService {
             return try batch(request, mapID: id)
         default:
             throw AgentAPIError.notFound("未知导图动作：\(action)")
+        }
+    }
+
+    private func navigationLineRoute(_ request: AgentHTTPRequest, mapID: UUID, parts: [String]) throws -> AgentHTTPResponse {
+        var map = try loadTree(mapID)
+        guard map.supportsNavigationLines else {
+            throw AgentAPIError.badRequest("导航线仅支持左向或右向逻辑图", code: "wrong_layout")
+        }
+        let line: NavigationLine
+        if parts.count == 4 {
+            switch request.method {
+            case "GET":
+                return .json(AgentSuccessEnvelope(data: map.navigationLines.map(AgentNavigationLineDTO.init)))
+            case "POST":
+                let body: AgentCreateNavigationLineBody = try decode(request.body)
+                guard body.sourceId != body.targetId else { throw AgentAPIError.badRequest("请选择两个不同节点") }
+                guard map.node(body.sourceId) != nil, map.node(body.targetId) != nil else {
+                    throw AgentAPIError.notFound("导航线端点不在这张图中")
+                }
+                try validateBendOffset(body.bendOffset)
+                line = NavigationLine(sourceID: body.sourceId, targetID: body.targetId,
+                                      direction: body.direction ?? .forward, label: body.label ?? "",
+                                      bendOffset: body.bendOffset ?? 0)
+                map.navigationLines.append(line)
+            default:
+                throw AgentAPIError.notFound("未知导航线操作")
+            }
+        } else {
+            guard parts.count == 5 else { throw AgentAPIError.notFound("未知导航线操作") }
+            let lineID = try AgentPath.uuid(parts[4], name: "lineId")
+            guard let index = map.navigationLines.firstIndex(where: { $0.id == lineID }) else {
+                throw AgentAPIError.notFound("导航线不存在")
+            }
+            switch request.method {
+            case "GET":
+                return .json(AgentSuccessEnvelope(data: AgentNavigationLineDTO(map.navigationLines[index])))
+            case "PATCH":
+                let body: AgentUpdateNavigationLineBody = try decode(request.body)
+                guard body.direction != nil || body.label != nil || body.bendOffset != nil else {
+                    throw AgentAPIError.badRequest("请提供 direction、label 或 bendOffset")
+                }
+                try validateBendOffset(body.bendOffset)
+                if let direction = body.direction { map.navigationLines[index].direction = direction }
+                if let label = body.label { map.navigationLines[index].label = label }
+                if let offset = body.bendOffset { map.navigationLines[index].bendOffset = offset }
+                line = map.navigationLines[index]
+            case "DELETE":
+                line = map.navigationLines.remove(at: index)
+            default:
+                throw AgentAPIError.notFound("未知导航线操作")
+            }
+        }
+        map.updatedAt = Date()
+        try store.save(map)
+        onNavigationLinesChange(map)
+        if request.method == "DELETE" { return .json(AgentSuccessEnvelope(data: ["deleted": line.id.uuidString])) }
+        return .json(AgentSuccessEnvelope(data: AgentNavigationLineDTO(line)), status: request.method == "POST" ? 201 : 200)
+    }
+
+    private func validateBendOffset(_ offset: Double?) throws {
+        if let offset, !NavigationLine.bendRange.contains(offset) {
+            throw AgentAPIError.badRequest("bendOffset 超出支持范围")
         }
     }
 
@@ -415,7 +484,7 @@ final class AgentService {
         guard map.nodes.count > ids.count else {
             throw AgentAPIError.conflict("不能删除导图的全部节点")
         }
-        map.nodes.removeAll { ids.contains($0.id) }
+        map.removeNodes(withIDs: ids)
         map.updatedAt = Date()
         try store.save(map)
         onChange(mapID)
@@ -488,7 +557,7 @@ final class AgentService {
             guard map.nodes.count > ids.count else {
                 throw AgentAPIError.conflict("不能删除导图的全部节点")
             }
-            map.nodes.removeAll { ids.contains($0.id) }
+            map.removeNodes(withIDs: ids)
         case "moveNode":
             guard let raw = operation.nodeId else { throw AgentAPIError.badRequest("moveNode 缺少 nodeId") }
             let nodeID = try AgentPath.uuid(raw, name: "nodeId")
@@ -522,15 +591,20 @@ final class AgentService {
             throw AgentAPIError.badRequest(ExportError.unsupportedSequenceFormat.localizedDescription, code: "wrong_document_type")
         }
         let url = try resolveFileURL(path: body.path, expectedExtension: format.fileExtension)
-        let current = try syncOpenSequence(map)
+        let current = try syncOpenDocument(map)
         let scale = min(max(body.scale ?? 2, 1), 3)
         let data: Data
         do {
             data = try ExportService.makeData(map: current, format: format, scale: CGFloat(scale))
-        } catch ExportError.invalidSequenceSource(let message) {
-            throw AgentAPIError.badRequest(message, code: "invalid_sequence_source")
-        } catch ExportError.sequenceImageTooLarge {
-            throw AgentAPIError.badRequest(ExportError.sequenceImageTooLarge.localizedDescription, code: "image_too_large")
+        } catch let error as ExportError {
+            switch error {
+            case .invalidSequenceSource(let message):
+                throw AgentAPIError.badRequest(message, code: "invalid_sequence_source")
+            case .sequenceImageTooLarge, .navigationImageTooLarge:
+                throw AgentAPIError.badRequest(error.localizedDescription, code: "image_too_large")
+            default:
+                throw error
+            }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
@@ -581,9 +655,8 @@ final class AgentService {
         return map
     }
 
-    private func syncOpenSequence(_ map: MindMap) throws -> MindMap {
-        guard map.isSequence else { return map }
-        try beforeReadingSequence(map.id)
+    private func syncOpenDocument(_ map: MindMap) throws -> MindMap {
+        guard try flushPendingDocument(map.id) else { return map }
         return try loadMap(map.id)
     }
 
@@ -592,7 +665,7 @@ final class AgentService {
         guard !map.isSequence else {
             throw AgentAPIError.badRequest("UML 时序图使用 sequenceSource 编辑", code: "wrong_document_type")
         }
-        return map
+        return try syncOpenDocument(map)
     }
 
     private func nextOrder(in map: MindMap, parentID: UUID?) -> Int {

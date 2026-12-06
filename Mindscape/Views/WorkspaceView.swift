@@ -188,8 +188,14 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            CanvasZoomBar(bridge: canvasBridge)
-                .padding(.bottom, 16)
+            VStack(spacing: 8) {
+                if editor.map.supportsNavigationLines, !app.updates.isPreparingApplication,
+                   let view = canvasBridge.canvas {
+                    NavigationLineControls(canvas: view, editor: editor)
+                }
+                CanvasZoomBar(bridge: canvasBridge)
+            }
+            .padding(.bottom, 16)
         }
         .overlay(alignment: .topLeading) {
             if let id = editor.focusNodeID, let node = editor.map.node(id) {
@@ -337,6 +343,15 @@ struct WorkspaceView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
+            if editor.map.supportsNavigationLines {
+                Button {
+                    canvasBridge.canvas?.beginNavigationLine()
+                } label: {
+                    Label("添加导航线", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                }
+                .help("依次点击起点和终点以添加导航线")
+                .disabled(app.updates.isPreparingApplication || editor.map.nodes.count < 2)
+            }
             Button {
                 if showSearch {
                     closeSearch()

@@ -104,15 +104,17 @@ enum ExportService {
         switch format {
         case .png:
             let view = try makeExportView(map: map, layout: layout)
-            if map.isSequence {
+            if map.isSequence || (map.supportsNavigationLines && !map.navigationLines.isEmpty) {
                 let width = ceil(view.bounds.width * scale)
                 let height = ceil(view.bounds.height * scale)
                 // Reject excessive raster allocations before drawing.
                 guard width > 0, height > 0, width <= 32_768, height <= 32_768,
                       width * height <= 32_000_000 else {
-                    throw ExportError.sequenceImageTooLarge
+                    throw map.isSequence ? ExportError.sequenceImageTooLarge : ExportError.navigationImageTooLarge
                 }
-                return try sequencePNGData(view: view, width: Int(width), height: Int(height))
+                if map.isSequence {
+                    return try sequencePNGData(view: view, width: Int(width), height: Int(height))
+                }
             }
             return try pngData(view: view, scale: scale)
         case .pdf:
@@ -337,6 +339,7 @@ enum ExportError: LocalizedError {
     case unsupportedSequenceFormat
     case invalidSequenceSource(String)
     case sequenceImageTooLarge
+    case navigationImageTooLarge
 
     var errorDescription: String? {
         switch self {
@@ -348,6 +351,8 @@ enum ExportError: LocalizedError {
             return message
         case .sequenceImageTooLarge:
             return String(localized: "时序图的 PNG 尺寸过大。请降低清晰度或导出 PDF。")
+        case .navigationImageTooLarge:
+            return String(localized: "逻辑图的 PNG 尺寸过大。请降低清晰度或导出 PDF。")
         }
     }
 }

@@ -117,6 +117,7 @@ Choose **UML Sequence Diagram** when creating a document. Add lifelines on the c
 ### Layouts & themes
 
 - 8 layouts: mind map (remembered sides by default, or balanced both sides), logic chart (right/left), org chart, tree, timeline, brace map, free-form with alignment guides and snapping
+- In either logic chart layout, choose **Add Navigation Line**, then click two nodes to mark a reading path across branches. Drag the curve to adjust its bend. Double-click it to edit the arrow direction and annotation.
 - 8 themes: Paper, Midnight, Morandi, Corporate, Blueprint, Neon, Sand, Ink
 - Each map remembers a light and a dark theme separately; light mode lists light themes, dark mode lists dark themes, defaulting to Paper / Midnight
 
