@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Authenticate an appcast change and download its exact, signed preview ZIP for CI smoke testing."""
+"""Authenticate an appcast change and smoke-test its exact, signed preview ZIP."""
 import argparse
 import base64
 from pathlib import Path
@@ -56,16 +56,19 @@ def catalog_tree(element):
             [catalog_tree(child) for child in element])
 
 
+def historical_catalogs(base_ref):
+    require(git("rev-parse", "--is-shallow-repository").strip() == b"false", "Fetch full main history to verify release identities")
+    commits = git("log", "--first-parent", "--diff-filter=AM", "--format=%H", base_ref, "--", FEED_PATH)
+    for commit in commits.decode().splitlines():
+        yield git("show", f"{commit}:{FEED_PATH}")
+
+
 def historical_rollback(base_ref, candidate, old_items, new_items):
     if not 0 < len(new_items) < len(old_items):
         return False
     if [catalog_tree(x) for x in old_items[-len(new_items):]] != [catalog_tree(x) for x in new_items]:
         return False
-    history = git("log", "--first-parent", "--format=%H", base_ref, "--", FEED_PATH).decode().splitlines()
-    for commit in history:
-        if git("show", f"{commit}:{FEED_PATH}") == candidate:
-            return True
-    return False
+    return candidate in historical_catalogs(base_ref)
 
 
 def download(url, size, target):
@@ -120,9 +123,13 @@ def verify_change(base_ref, feed, output, openssl):
         require(catalog_tree(new) == catalog_tree(old), "Existing catalog metadata or releases were modified")
         version = item.findtext(SPARKLE + "shortVersionString", "")
         build = int(item.findtext(SPARKLE + "version", "0"))
-        require(VERSION.fullmatch(version) and build > max(int(x.findtext(SPARKLE + "version")) for x in old_items),
-                "Invalid version or non-increasing build number")
-        require(all(version != x.findtext(SPARKLE + "shortVersionString") for x in old_items), "Duplicate release version")
+        require(VERSION.fullmatch(version), "Invalid release version")
+        for past in historical_catalogs(base_ref):
+            released = signed_catalog(past, work, openssl).findall("./channel/item")
+            require(all(build > int(x.findtext(SPARKLE + "version")) for x in released),
+                    "Build must exceed every previously published build, including withdrawn builds")
+            require(all(version != x.findtext(SPARKLE + "shortVersionString") for x in released),
+                    "Release version was previously published")
         preview = "-" in version
         require(item.findtext(SPARKLE + "channel", "") == ("beta" if preview else ""), "Unexpected release channel")
         tag_url = f"{REPOSITORY}/releases/tag/v{version}"
@@ -144,8 +151,9 @@ def verify_change(base_ref, feed, output, openssl):
         require(archive.stat().st_size == size, "Downloaded ZIP length differs from signed enclosure")
         verify_signature(archive, enclosure.get(SPARKLE + "edSignature", ""), work, openssl)
         verify_zip(archive, version, build, minimum_system, work)
+        subprocess.run(["bash", str(Path(__file__).with_name("smoke-test-preview.sh")), str(archive)], check=True)
         archive.replace(output / "Mindscape-preview.zip")
-        return f"Verified published {version} (build {build}), {size} bytes, arm64 and x86_64"
+        return f"Verified and smoke-tested published {version} (build {build}), {size} bytes, arm64 and x86_64"
 
 
 if __name__ == "__main__":

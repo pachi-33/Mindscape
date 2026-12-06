@@ -18,7 +18,7 @@ SPARKLE_ACCOUNT=mindscape-pachi-33-preview bash scripts/package-preview.sh
 
 beta.8 的 ad-hoc 宿主启用了 hardened runtime。macOS 在加载嵌入的 Sparkle 时要求可接受的团队签名，dyld 在应用读取文稿数据库之前终止了进程。发布时的静态签名、双架构和更新签名校验全部通过，原有 CI 也通过了 Debug 测试。它们都没有执行最终预览包的主程序。
 
-Intel CI 现在从 ZIP 和 DMG 取出应用并启动。随后在临时副本中重建一个能通过静态签名检查、却不能加载依赖的应用，验证发布检查能发现故障。更新目录的 PR 还会在 Apple Silicon 上使用旧版内置公钥验证目录，从条目指定的 GitHub Release 下载 ZIP，验签后运行这份下载件。临时测试库与用户文稿库相互独立。
+Intel CI 现在从 ZIP 和 DMG 取出应用并启动。随后在临时副本中重建一个能通过静态签名检查、却不能加载依赖的应用，验证发布检查能发现故障。更新目录的 PR 还会分别在 Apple Silicon 和 Intel 上使用旧版内置公钥验证目录，从条目指定的 GitHub Release 下载 ZIP，验签后运行这份下载件。临时测试库与用户文稿库相互独立。
 
 ## 正式发布
 

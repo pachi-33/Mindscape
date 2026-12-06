@@ -83,8 +83,14 @@ jobs:
           fi
 
   preview-feed:
-    name: Published beta ZIP (Apple Silicon)
-    runs-on: macos-15
+    name: Published beta ZIP (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: "Apple Silicon", runner: macos-15 }
+          - { arch: "Intel", runner: macos-15-intel }
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +108,3 @@ jobs:
           if [[ ! -x "$openssl" ]]; then brew install openssl; fi
           python3 scripts/verify-preview-feed.py --base-ref "$base" --output-dir "$output" \
             --openssl "$openssl"
-          if [[ -f "$output/Mindscape-preview.zip" ]]; then
-            bash scripts/smoke-test-preview.sh "$output/Mindscape-preview.zip"
-          fi
