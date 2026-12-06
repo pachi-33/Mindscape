@@ -4,6 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>Mindscape Updates</title>
     <item>
+      <title>Mindscape 0.8.0-beta.9</title>
+      <link>https://github.com/pachi-33/Mindscape/releases/tag/v0.8.0-beta.9</link>
+      <description sparkle:format="plain-text">修复 beta.8 在启动时加载更新框架失败、主窗口无法打开的问题。保留已有文稿库、快照和逻辑图导航线。能正常启动的 beta 用户可在应用内更新；已经无法打开 beta.8 的用户，请从本次发布下载 DMG，替换「应用程序」中的 Mindscape 后打开。
+</description>
+      <pubDate>Sun, 06 Dec 2026 02:38:55 +0000</pubDate>
+      <sparkle:version>21</sparkle:version>
+      <sparkle:shortVersionString>0.8.0-beta.9</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>beta</sparkle:channel>
+      <enclosure url="https://github.com/pachi-33/Mindscape/releases/download/v0.8.0-beta.9/Mindscape-0.8.0-beta.9.zip" length="6516222" type="application/octet-stream" sparkle:edSignature="2Qqd0Uh5tiPch21C77H5jzgeZNlVeyVgDDYs8drQjiSWS93HqQgQ3N1qVc12WPblXxyQso7+9FZ7A9fCe2aBCg=="></enclosure>
+    </item>
+    <item>
       <title>Mindscape 0.8.0-beta.7</title>
       <link>https://github.com/pachi-33/Mindscape/releases/tag/v0.8.0-beta.7</link>
       <description sparkle:format="plain-text">新增 UML 时序图。打开「新建导图 → UML 时序图」，在画布上点选生命线绘制消息，在属性面板添加备注、激活条、分支和循环。时序图沿用导图主题，支持撤销、保存重开，以及 PDF、PNG 和可继续编辑的 JSON 导出。
@@ -109,6 +121,6 @@ DMG 用于手动安装，ZIP 用于应用内更新。
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: jsa5JYG58bg0yStgOOOYXe8WQHy/9gxbpJNL4wcVqQZtfN4aRab+lzz6E7crZFasQdfTmHoumpdW0vOJqzMaBA==
-length: 9093
+edSignature: naSI55hqUyGzrxNdAP1/8Ahf9wicJUOyKNnnFl7I/jFUOTPB69g5jmiGVpmnPFo1Pn01GzfsfLZiF0T1F+S8Ag==
+length: 10211
 -->
