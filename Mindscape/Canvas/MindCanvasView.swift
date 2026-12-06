@@ -1328,7 +1328,8 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
 
         // 这里不再 stopFrameAnimation()：点在节点/空白处只是选择，不该让整张图瞬间落位。
         // 真正开始拖拽时才会收口（见 mouseDragged）。
-        if hitNode == nil, let editor, let line = navigationLine(at: worldPoint) {
+        let marqueeModifierDown = event.modifierFlags.contains(selectionModifierFlag)
+        if hitNode == nil, !marqueeModifierDown, let editor, let line = navigationLine(at: worldPoint) {
             navigationLineTool.select(line, at: worldPoint, editor: editor, edit: event.clickCount == 2)
             needsDisplay = true
             return
@@ -1379,7 +1380,7 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
             }
             needsDisplay = true
         } else {
-            if event.modifierFlags.contains(selectionModifierFlag) {
+            if marqueeModifierDown {
                 let base = editor?.selection ?? []
                 drag = .marquee(startPoint: point, base: base)
                 marqueeRect = CGRect(origin: point, size: .zero)

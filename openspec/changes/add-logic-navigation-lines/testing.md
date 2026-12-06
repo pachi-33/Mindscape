@@ -1,6 +1,6 @@
 # 导航线验收记录
 
-2026-12-06 在 Apple Silicon、macOS 27.2.1、Xcode 27.2 上验收。规格中的 6 项需求、14 个场景均有对应证据，6 项实施任务已完成。使用临时文稿或内存 SQLite 运行专项检查。
+2026-12-06 在 Apple Silicon、macOS 27.2.1、Xcode 27.2 上验收。规格中的 6 项需求、15 个场景均有对应证据，6 项实施任务已完成。使用临时文稿或内存 SQLite 运行专项检查。
 
 | 需求 | 验收结果与复查入口 |
 | --- | --- |
@@ -13,11 +13,13 @@
 
 ## 审查中修复的问题
 
+- PR 评审发现从线上按住多选修饰键拖动会误调弧。先在旧实现中用真实鼠标事件复现，再修复事件分派。`testConfiguredMarqueeModifierDragFromNavigationStrokeAddsNodesWithoutBending` 对 Shift 和 ⌘ 分别验证原选区、追加节点、曲线形状和撤销步数。
+
 - CLI 曾把参数拼写错误或缺失的命令当作默认正向连线执行。现于访问网关前拒绝未知选项、缺少的值与多余位置参数。回归命令涵盖 `add` 和 `delete`。
 - 三个节点间添加 200 条带注释的平行线，默认 2 倍 PNG 会超过 6 亿像素。现在先判断图片尺寸与像素预算，再分配位图。正常弯线 PNG 和同一超限图的矢量 PDF 均通过回归。经 HTTP 请求超限 PNG 会返回 400 和 image_too_large，不产生文件。
 
 ## 验证结果
 
-- 中文环境全量 XCTest 共 201 项通过，零失败；英文环境单独运行画布、几何、导出、网关及 JSON 往返的 8 项测试，零失败。Xcode scheme 为 `Mindscape`，关闭测试并行。
+- 中文环境全量 XCTest 共 202 项通过，零失败；英文环境单独运行画布、几何、导出、网关及 JSON 往返的 9 项测试，零失败。Xcode scheme 为 `Mindscape`，关闭测试并行。
 - `openspec validate --all --strict --no-interactive` 通过 15 项，`git diff --check`、本地化字符串及 OpenAPI JSON 语法校验通过。
 - 已核对设计中的共享几何、稳定端点 ID、一次拖动一次撤销以及原地同步打开文稿。密集图允许作者调弧避让，多条线仍可能相交。最低支持系统为 macOS 14，本次本机检查使用上述 macOS 27 环境。

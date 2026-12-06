@@ -2579,6 +2579,43 @@ extension MindscapeFeatureTests {
         XCTAssertEqual(canvas.navigationLineTool.placement, .idle)
     }
 
+    func testConfiguredMarqueeModifierDragFromNavigationStrokeAddsNodesWithoutBending() throws {
+        let shortcuts = ShortcutStore.shared
+        let previous = shortcuts.selectionModifier
+        defer { shortcuts.setSelectionModifier(previous) }
+
+        for modifier in SelectionModifier.allCases {
+            shortcuts.setSelectionModifier(modifier)
+            let root = MindNode(text: "Root")
+            let source = MindNode(parentID: root.id, text: "First")
+            let target = MindNode(parentID: root.id, text: "Second", order: 1)
+            let line = NavigationLine(sourceID: source.id, targetID: target.id)
+            let map = MindMap(nodes: [root, source, target], layout: .logicRight, navigationLines: [line])
+            let editor = MapEditor(map: map, store: try DocumentStore(inMemory: true))
+            editor.select(root.id)
+            let canvas = MindCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+            canvas.attach(editor: editor, theme: editor.theme)
+            let window = canvas.attachToTestWindow()
+            let frames = LayoutEngine.layout(map).frames
+            let stroke = try XCTUnwrap(NavigationLineGeometry.lines(in: map, frames: frames).first).midpoint
+            let end = try XCTUnwrap(frames[target.id]).center
+            func event(_ type: NSEvent.EventType, at world: CGPoint) throws -> NSEvent {
+                let point = canvas.convert(canvas.worldToView(world), to: nil)
+                return try XCTUnwrap(mouseEvent(type, at: point, in: window, modifiers: modifier.flag))
+            }
+
+            let history = editor.undoCount
+            canvas.mouseDown(with: try event(.leftMouseDown, at: stroke))
+            XCTAssertEqual(editor.selection, [root.id])
+            canvas.mouseDragged(with: try event(.leftMouseDragged, at: end))
+            canvas.mouseUp(with: try event(.leftMouseUp, at: end))
+            XCTAssertEqual(editor.selection, [root.id, target.id])
+            XCTAssertNil(canvas.navigationLineTool.selectedID)
+            XCTAssertEqual(editor.map.navigationLines, [line])
+            XCTAssertEqual(editor.undoCount, history)
+        }
+    }
+
     private func assertSiblingInsertions(layout: MapLayout) throws {
         let examples: [(source: Int, slot: Int, expected: [Int])] = [
             (3, 0, [3, 0, 1, 2]),
