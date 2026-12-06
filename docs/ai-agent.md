@@ -104,13 +104,7 @@ mindscape map create "临时导图"
 mindscape node add <map-id> --parent <root-id> --text "想法"
 ```
 
-或者读取网关描述文件后直接发 HTTP：
-
-```bash
-cat "$HOME/Library/Application Support/Mindscape/agent-gateway.json"
-```
-
-返回的 `url` 和 `token` 用于 `Authorization: Bearer <token>`。完整接口见 [openapi.json](../AgentSkill/openapi.json)。
+直接发 HTTP 时，在进程内读取 `~/Library/Application Support/Mindscape/agent-gateway.json`，确认 `url` 指向本机回环地址，再用 `token` 设置请求的 `Authorization` 头。终端和日志中应省略令牌。完整接口见 [openapi.json](../AgentSkill/openapi.json)。
 
 ---
 
@@ -143,6 +137,11 @@ mindscape node add <map-id> --parent <node-id> --text "目标"
 mindscape node set <map-id> <node-id> --text "新标题" --note "备注"
 mindscape node move <map-id> <node-id> --parent <node-id>
 mindscape node delete <map-id> <node-id>
+
+# 在左向或右向逻辑图中，用导航线指示两个节点的阅读顺序
+mindscape line add <map-id> --from <node-id> --to <next-node-id> --label "接下来读这个例子"
+mindscape line set <map-id> <line-id> --direction reverse --bend-offset 48
+mindscape line list <map-id>
 
 mindscape map export <map-id> --format md --out ~/Downloads/q4.md
 mindscape map export <map-id> --format png --out ~/Downloads/q4.png

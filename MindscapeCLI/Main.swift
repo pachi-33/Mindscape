@@ -62,6 +62,8 @@ struct MindscapeCLI {
             try await maps(Array(tokens.dropFirst()), client: client, pretty: pretty)
         case "node":
             try await node(Array(tokens.dropFirst()), client: client, pretty: pretty)
+        case "line":
+            try await navigationLine(Array(tokens.dropFirst()), client: client, pretty: pretty)
         case "api":
             try await genericAPI(Array(tokens.dropFirst()), client: client, pretty: pretty)
         default:
@@ -302,6 +304,64 @@ struct MindscapeCLI {
         }
     }
 
+    // MARK: - Navigation lines
+
+    private static func navigationLine(_ tokens: [String], client: AgentClient, pretty: Bool) async throws {
+        let parsed = parse(tokens)
+        guard parsed.positional.count >= 2 else {
+            throw CLIError.usage("用法：mindscape line list|add|show|set|delete <mapId> ...")
+        }
+        let path = "v1/maps/\(parsed.positional[1])/navigation-lines"
+        let action = parsed.positional[0]
+        let editableOptions: Set<String> = ["label", "direction", "bend-offset"]
+        func validateArguments(count: Int, options: Set<String> = []) throws {
+            guard parsed.positional.count == count else {
+                throw CLIError.usage("line \(action) 的位置参数数量有误，请查看 mindscape help")
+            }
+            if let missingValue = parsed.switches.sorted().first {
+                throw CLIError.usage("--\(missingValue) 缺少参数值或拼写有误")
+            }
+            if let unknown = parsed.values.keys.first(where: { !options.contains($0) }) {
+                throw CLIError.usage("line \(action) 不支持 --\(unknown)")
+            }
+        }
+        var fields: [String: Any] = [:]
+        if let value = parsed.values["direction"] { fields["direction"] = value }
+        if let value = parsed.values["label"] { fields["label"] = value }
+        if let value = parsed.values["bend-offset"] {
+            guard let offset = Double(value), offset.isFinite else {
+                throw CLIError.usage("--bend-offset 需要有限数值")
+            }
+            fields["bendOffset"] = offset
+        }
+
+        switch action {
+        case "list":
+            try validateArguments(count: 2)
+            try await emit(client.request(method: "GET", path: path), pretty: pretty)
+        case "add":
+            try validateArguments(count: 2, options: editableOptions.union(["from", "to"]))
+            guard let source = parsed.values["from"], let target = parsed.values["to"] else {
+                throw CLIError.usage("用法：mindscape line add <mapId> --from <nodeId> --to <nodeId> [--direction forward|reverse|both] [--label <text>] [--bend-offset <points>]")
+            }
+            fields["sourceId"] = source
+            fields["targetId"] = target
+            try await emit(client.request(method: "POST", path: path, body: fields), pretty: pretty)
+        case "show", "set", "delete":
+            try validateArguments(count: 3, options: action == "set" ? editableOptions : [])
+            let linePath = path + "/" + parsed.positional[2]
+            if action == "set" {
+                guard !fields.isEmpty else { throw CLIError.usage("请指定 --direction、--label 或 --bend-offset") }
+                try await emit(client.request(method: "PATCH", path: linePath, body: fields), pretty: pretty)
+            } else {
+                let method = action == "delete" ? "DELETE" : "GET"
+                try await emit(client.request(method: method, path: linePath), pretty: pretty)
+            }
+        default:
+            throw CLIError.usage("未知 line 命令：\(action)")
+        }
+    }
+
     // MARK: - Generic
 
     private static func genericAPI(_ tokens: [String], client: AgentClient, pretty: Bool) async throws {
@@ -436,6 +496,12 @@ struct MindscapeCLI {
           mindscape node set <mapId> <nodeId> [--text ...] [--note ...] [--icon ...] [--color ...] [--collapsed true|false]
           mindscape node move <mapId> <nodeId> --parent <nodeId|null> [--index n]
           mindscape node delete <mapId> <nodeId>
+
+          mindscape line list <mapId>
+          mindscape line add <mapId> --from <nodeId> --to <nodeId> [--direction forward|reverse|both] [--label <text>] [--bend-offset <points>]
+          mindscape line show <mapId> <lineId>
+          mindscape line set <mapId> <lineId> [--direction forward|reverse|both] [--label <text>] [--bend-offset <points>]
+          mindscape line delete <mapId> <lineId>
 
           mindscape api <METHOD> <PATH> [--body '<json>']
 

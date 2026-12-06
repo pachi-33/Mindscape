@@ -596,6 +596,7 @@
 "UML 时序图支持 JSON、PNG 和 PDF 导出。" = "UML sequence diagrams can be exported as JSON, PNG, and PDF.";
 "添加至少一个参与者后才能导出时序图。" = "Add a participant to export the sequence diagram.";
 "时序图的 PNG 尺寸过大。请降低清晰度或导出 PDF。" = "The diagram is too large for PNG. Choose a lower resolution or export as PDF.";
+"逻辑图的 PNG 尺寸过大。请降低清晰度或导出 PDF。" = "The logic map is too large for PNG. Choose a lower resolution or export as PDF.";
 
 "Beta 通道：会检测后续预发布版本" = "Beta channel: future pre-releases are checked.";
 "稳定版通道：只检测正式版本" = "Stable channel: only stable releases are checked.";
@@ -606,3 +607,19 @@
 "AI Agent 仍关闭，可在「设置 → AI Agent」开启。" = " AI Agent is still off; enable it in Settings → AI Agent.";
 "之后可在同一页更新或重新安装。" = " Update or reinstall from the same page.";
 "未检测到已安装的 Agent，已把说明书放到公共目录 ~/.agents/skills/mindscape。" = "No installed agent was detected, so the manual was placed in ~/.agents/skills/mindscape.";
+"添加导航线" = "Add Navigation Line";
+"从此节点添加导航线" = "Start Navigation Line Here";
+"依次点击起点和终点以添加导航线" = "Click the start node, then the end node to add a navigation line";
+"点击导航线的起点" = "Click the start node";
+"点击另一个节点作为终点" = "Click another node for the end of the line";
+"拖动曲线调整弧度" = "Drag the curve to adjust its bend";
+"编辑导航线…" = "Edit Navigation Line…";
+"编辑导航线" = "Edit Navigation Line";
+"删除导航线" = "Delete Navigation Line";
+"起点" = "Start";
+"终点" = "End";
+"箭头方向" = "Arrow Direction";
+"正向 →" = "Forward →";
+"← 反向" = "← Reverse";
+"↔ 双向" = "↔ Both";
+"导航线注释" = "Navigation line annotation";

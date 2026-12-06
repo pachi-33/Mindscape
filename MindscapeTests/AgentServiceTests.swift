@@ -109,6 +109,90 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(deleted.status, 200)
     }
 
+    func testNavigationLineRoutesPreservePendingNodesAndRemoveDanglingReferences() throws {
+        let map = MindMap.blank(layout: .logicRight)
+        try store.save(map)
+        let editor = MapEditor(map: map, store: store)
+        let targetID = try XCTUnwrap(editor.addChild(to: map.rootID))
+        XCTAssertNil(try store.load(id: map.id)?.node(targetID))
+        let service = AgentService(store: store, flushPendingDocument: { _ in
+            try editor.flushPendingSave()
+        }, onNavigationLinesChange: { map in
+            editor.applySavedNavigationLines(map.navigationLines, updatedAt: map.updatedAt)
+        }) { _ in }
+        let path = "/v1/maps/\(map.id)/navigation-lines"
+        let endpoints: [String: Any] = ["sourceId": map.rootID.uuidString, "targetId": targetID.uuidString]
+        let creation = service.handle(request("POST", path, endpoints))
+        XCTAssertEqual(creation.status, 201)
+        let line = try XCTUnwrap(try object(creation)["data"] as? [String: Any])
+        let id = try XCTUnwrap(line["id"] as? String)
+        XCTAssertEqual(editor.map.navigationLines.first?.id.uuidString, id)
+        XCTAssertEqual(editor.selection, [targetID])
+        XCTAssertEqual(line["direction"] as? String, "forward")
+        XCTAssertEqual(line["sourceId"] as? String, map.rootID.uuidString)
+        XCTAssertEqual(line["targetId"] as? String, targetID.uuidString)
+        let item = path + "/" + id
+        XCTAssertEqual(service.handle(request("PATCH", item, [
+            "direction": "reverse", "label": "再读例子", "bendOffset": -36
+        ])).status, 200)
+        XCTAssertEqual(service.handle(request("PATCH", item, ["direction": "both"])).status, 200)
+        let listed = try XCTUnwrap(try object(service.handle(request("GET", path)))["data"] as? [[String: Any]])
+        XCTAssertEqual(listed.count, 1)
+        XCTAssertEqual(listed.first?["direction"] as? String, "both")
+        XCTAssertEqual(listed.first?["label"] as? String, "再读例子")
+        XCTAssertEqual(listed.first?["bendOffset"] as? Double, -36)
+        let full = try XCTUnwrap(try object(service.handle(request("GET", "/v1/maps/\(map.id)")))["data"] as? [String: Any])
+        XCTAssertEqual((full["navigationLines"] as? [[String: Any]])?.first?["id"] as? String, id)
+
+        XCTAssertEqual(service.handle(request("GET", item)).status, 200)
+        XCTAssertEqual(service.handle(request("DELETE", item)).status, 200)
+        XCTAssertEqual(service.handle(request("GET", item)).status, 404)
+        XCTAssertEqual(service.handle(request("POST", path, endpoints)).status, 201)
+        let batch = ["operations": [["op": "deleteNode", "nodeId": targetID.uuidString]]]
+        XCTAssertEqual(service.handle(request("POST", "/v1/maps/\(map.id)/batch", batch)).status, 200)
+        XCTAssertEqual(try store.load(id: map.id)?.navigationLines.count, 0)
+    }
+
+    func testNavigationLineCLIRejectsMalformedMutationsBeforeContactingGateway() throws {
+        let cli = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("mindscape")
+        let badCommands = [
+            (["line", "add", "map", "--from", "A", "--to", "B", "--direction"], "缺少"),
+            (["line", "add", "map", "--from", "A", "--to", "B", "--diretion", "reverse"], "不支持"),
+            (["line", "add", "map", "extra", "--from", "A", "--to", "B"], "位置参数"),
+            (["line", "delete", "map", "line", "--label", "text"], "不支持")
+        ]
+        for (arguments, message) in badCommands {
+            let process = Process()
+            process.executableURL = cli
+            process.arguments = ["--no-launch", "--gateway", "/dev/null"] + arguments
+            let errors = Pipe()
+            process.standardError = errors
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertNotEqual(process.terminationStatus, 0)
+            let data = errors.fileHandleForReading.readDataToEndOfFile()
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(message), arguments.joined(separator: " "))
+        }
+    }
+
+    func testNavigationLineFailuresPreserveStoredMap() throws {
+        var map = MindMap.blank(layout: .logicLeft)
+        let child = MindNode(parentID: map.rootID, text: "例子", order: 0)
+        map.nodes.append(child)
+        try store.save(map)
+        let path = "/v1/maps/\(map.id)/navigation-lines"
+        let source = map.rootID.uuidString
+        let target = child.id.uuidString
+        XCTAssertEqual(service.handle(request("POST", path, ["sourceId": source, "targetId": source])).status, 400)
+        XCTAssertEqual(service.handle(request("POST", path, ["sourceId": source, "targetId": UUID().uuidString])).status, 404)
+        XCTAssertEqual(service.handle(request("POST", path, ["sourceId": source, "targetId": target, "direction": "up"])).status, 400)
+        XCTAssertEqual(service.handle(request("POST", path, ["sourceId": source, "targetId": target, "bendOffset": 5000])).status, 400)
+        XCTAssertEqual(try store.load(id: map.id)?.navigationLines.count, 0)
+        XCTAssertEqual(service.handle(request("PATCH", "/v1/maps/\(map.id)", ["layout": "mindMap"])).status, 200)
+        XCTAssertEqual(service.handle(request("POST", path, ["sourceId": source, "targetId": target])).status, 400)
+        XCTAssertEqual(try store.load(id: map.id)?.navigationLines.count, 0)
+    }
+
     func testDeleteLastNodeIsRejected() throws {
         let created = try object(service.handle(request("POST", "/v1/maps", ["title": "只有一个节点"])))
         let map = try XCTUnwrap(created["data"] as? [String: Any])
@@ -167,6 +251,27 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertTrue(markdown.contains("# 批量"))
         XCTAssertTrue(markdown.contains("节点 999"))
         try? FileManager.default.removeItem(atPath: path)
+    }
+
+    func testOversizedNavigationPNGReturnsImageTooLargeWithoutWritingAFile() throws {
+        var map = MindMap.blank(layout: .logicRight)
+        let first = MindNode(parentID: map.rootID, text: "概念", order: 0)
+        let second = MindNode(parentID: map.rootID, text: "例子", order: 1)
+        map.nodes += [first, second]
+        for _ in 0..<100 {
+            map.navigationLines.append(NavigationLine(sourceID: map.rootID, targetID: first.id))
+            map.navigationLines.append(NavigationLine(sourceID: first.id, targetID: second.id))
+        }
+        try store.save(map)
+        let path = "/tmp/mindscape-navigation-\(UUID().uuidString).png"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let response = service.handle(request("POST", "/v1/maps/\(map.id)/export", [
+            "format": "png", "path": path, "scale": 3
+        ]))
+        XCTAssertEqual(response.status, 400)
+        let envelope = try object(response)
+        XCTAssertEqual((envelope["error"] as? [String: String])?["code"], "image_too_large")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 
     func testExportOutsideAllowedRootsIsForbidden() throws {

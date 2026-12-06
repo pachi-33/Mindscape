@@ -271,6 +271,13 @@ final class AppModel {
         refreshQuietly()
     }
 
+    func applyExternalNavigationLines(from map: MindMap) {
+        if let editor, editor.map.id == map.id {
+            editor.applySavedNavigationLines(map.navigationLines, updatedAt: map.updatedAt)
+        }
+        refreshQuietly()
+    }
+
     // MARK: - Opening
 
     func selectDocument(_ id: UUID?) {

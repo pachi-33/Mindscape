@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Mindscape Local Agent API",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Local-only API for operating Mindscape mind maps and UML sequence diagrams. The gateway binds 127.0.0.1, requires a per-session bearer token, and stops after the configured idle timeout. Read SKILL.md for workflows and safety rules."
   },
   "servers": [
@@ -56,6 +56,37 @@
         },
         "required": ["id", "text", "note", "collapsed", "order"]
       },
+      "NavigationLineFields": {
+        "type": "object",
+        "properties": {
+          "direction": { "type": "string", "enum": ["forward", "reverse", "both"], "description": "Forward points from source to target. New lines default to forward." },
+          "label": { "type": "string", "description": "Text displayed on the curve. An empty string clears it." },
+          "bendOffset": { "type": "number", "minimum": -4096, "maximum": 4096, "description": "Signed perpendicular offset from the automatic bend, in canvas points. Zero restores the automatic curve." }
+        }
+      },
+      "CreateNavigationLine": {
+        "allOf": [{ "$ref": "#/components/schemas/NavigationLineFields" }],
+        "type": "object",
+        "properties": {
+          "sourceId": { "type": "string", "format": "uuid" },
+          "targetId": { "type": "string", "format": "uuid" }
+        },
+        "required": ["sourceId", "targetId"]
+      },
+      "NavigationLine": {
+        "allOf": [{ "$ref": "#/components/schemas/CreateNavigationLine" }],
+        "type": "object",
+        "properties": { "id": { "type": "string", "format": "uuid" } },
+        "required": ["id", "direction", "label", "bendOffset"]
+      },
+      "NavigationLineResult": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean", "const": true },
+          "data": { "$ref": "#/components/schemas/NavigationLine" }
+        },
+        "required": ["ok", "data"]
+      },
       "Map": {
         "type": "object",
         "properties": {
@@ -68,9 +99,10 @@
           "updatedAt": { "type": "string", "format": "date-time" },
           "rootIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
           "nodes": { "type": "array", "items": { "$ref": "#/components/schemas/Node" } },
+          "navigationLines": { "type": "array", "items": { "$ref": "#/components/schemas/NavigationLine" } },
           "sequenceSource": { "type": "string", "description": "Present for UML sequence diagrams, including an empty string for a blank template. Their node and root arrays are empty." }
         },
-        "required": ["id", "title", "layout", "theme", "rootIds", "nodes"]
+        "required": ["id", "title", "layout", "theme", "rootIds", "nodes", "navigationLines"]
       },
       "MapResult": {
         "type": "object",
@@ -241,6 +273,50 @@
         "summary": "Trash or permanently delete a map",
         "parameters": [{ "name": "permanent", "in": "query", "schema": { "type": "boolean" } }],
         "responses": { "200": { "description": "Deleted" } }
+      }
+    },
+    "/v1/maps/{mapId}/navigation-lines": {
+      "description": "Navigation lines join two distinct nodes of a logicRight or logicLeft map.",
+      "parameters": [{ "name": "mapId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "get": {
+        "summary": "List the map’s navigation lines",
+        "responses": {
+          "200": {
+            "description": "Navigation lines",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "const": true }, "data": { "type": "array", "items": { "$ref": "#/components/schemas/NavigationLine" } } }, "required": ["ok", "data"] } } }
+          }
+        }
+      },
+      "post": {
+        "summary": "Connect two existing nodes with a reading arrow",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateNavigationLine" } } } },
+        "responses": {
+          "201": { "description": "Created navigation line", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NavigationLineResult" } } } },
+          "400": { "description": "Invalid line, document type or layout" },
+          "404": { "description": "Map or endpoint node not found" }
+        }
+      }
+    },
+    "/v1/maps/{mapId}/navigation-lines/{lineId}": {
+      "parameters": [
+        { "name": "mapId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+        { "name": "lineId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+      ],
+      "get": {
+        "summary": "Read one navigation line",
+        "responses": { "200": { "description": "Navigation line", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NavigationLineResult" } } } } }
+      },
+      "patch": {
+        "summary": "Change the arrow direction, annotation or bend",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/NavigationLineFields" }], "anyOf": [{ "required": ["direction"] }, { "required": ["label"] }, { "required": ["bendOffset"] }] } } }
+        },
+        "responses": { "200": { "description": "Updated navigation line", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NavigationLineResult" } } } } }
+      },
+      "delete": {
+        "summary": "Delete a navigation line",
+        "responses": { "200": { "description": "Deleted navigation line ID" } }
       }
     },
     "/v1/maps/{mapId}/nodes": {

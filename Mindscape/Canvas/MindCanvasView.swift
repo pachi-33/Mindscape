@@ -9,6 +9,7 @@ struct CanvasCamera {
 
 final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidations {
     weak var editor: MapEditor?
+    let navigationLineTool = NavigationLineTool()
     /// 相机缩放变化时回调，供底部缩放栏同步显示
     var onZoomChanged: ((CGFloat) -> Void)?
     /// 用户开始在画布上点击 / 输入时回调，用于自动收起新手提示
@@ -161,6 +162,7 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
 
     func attach(editor: MapEditor, theme: MapTheme) {
         if self.editor !== editor {
+            navigationLineTool.reset()
             self.editor = editor
             layoutResult = nil
             layoutRevision = -1
@@ -190,6 +192,7 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
         }
         self.theme = theme
         rebuildLayoutIfNeeded()
+        navigationLineTool.reconcile(editor: editor, frames: layoutResult?.frames ?? [:], readOnly: isReadOnly)
         syncEditorWithModel(editor)
         if let activeEditor = self.editor, activeEditor.zoomToken != lastZoomToken {
             lastZoomToken = activeEditor.zoomToken
@@ -661,12 +664,16 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
             }
             renderLayout.frames = frames
         }
+        var highlightedNodes = editor.selection
+        if case .chooseTarget(let source) = navigationLineTool.placement {
+            highlightedNodes = [source]
+        }
         MapRenderer.draw(
-            map: editor.map,
+            map: navigationLineTool.preview(of: editor.map),
             layout: renderLayout,
             theme: theme,
             selection: RenderSelection(
-                ids: editor.selection,
+                ids: highlightedNodes,
                 dragNodeIDs: dragNodeIDs,
                 dragOffset: dragOffset,
                 dimmed: dimmedNodeIDs(),
@@ -682,7 +689,8 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
                 ghostFrames: collapseFade?.ghostFrames ?? [:],
                 ghostLevels: collapseFade?.ghostLevels ?? [:],
                 ghostAlpha: ghostAlpha,
-                alphaOverrides: alphaOverrides
+                alphaOverrides: alphaOverrides,
+                selectedNavigationLineID: navigationLineTool.highlightedID
             ),
             visibleRect: visibleWorldRect.insetBy(dx: -120, dy: -120),
             in: context
@@ -1077,7 +1085,8 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     }
 
     private var collapseControlIDs: Set<UUID> {
-        guard !isReadOnly, drag == nil, editingID == nil, let editor else { return [] }
+        guard !isReadOnly, drag == nil, editingID == nil, navigationLineTool.placement == .idle,
+              let editor else { return [] }
         var ids = Set<UUID>()
         if editor.selection.count == 1,
            let id = editor.selection.first,
@@ -1228,11 +1237,22 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if navigationLineTool.placement != .idle {
+            let node = hitTest(viewPoint: point)
+            navigationLineTool.hover(node)
+            setPointingCursor(node != nil)
+            needsDisplay = true
+            return
+        }
         updateHoveredControl(at: viewToWorld(point))
     }
 
     override func mouseExited(with event: NSEvent) {
         setPointingCursor(false)
+        if navigationLineTool.placement != .idle {
+            navigationLineTool.hover(nil)
+            needsDisplay = true
+        }
         guard hoveredControlID != nil || hoveredConnectorParentID != nil || hoveredNodeID != nil else { return }
         hoveredControlID = nil
         hoveredConnectorParentID = nil
@@ -1241,6 +1261,26 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     }
 
     // MARK: - Mouse
+
+    func beginNavigationLine(from node: UUID? = nil) {
+        guard !isReadOnly, let editor, editor.map.supportsNavigationLines else { return }
+        commitEditing()
+        window?.makeFirstResponder(self)
+        navigationLineTool.start(from: node, editor: editor)
+        needsDisplay = true
+    }
+
+    func dismissNavigationLineTool() {
+        navigationLineTool.reset()
+        setPointingCursor(false)
+        needsDisplay = true
+    }
+
+    private func navigationLine(at worldPoint: CGPoint) -> NavigationLineGeometry? {
+        guard let editor, editor.map.supportsNavigationLines, !editor.map.navigationLines.isEmpty,
+              let layout = hitTestLayout else { return nil }
+        return navigationLineTool.hit(at: worldPoint, map: editor.map, frames: layout.frames, zoom: camera.zoom)
+    }
 
     /// 双击空白：新建一个头部节点并直接进入编辑。
     /// 自由布局会把头部放在双击位置，其它布局按顺序追加到头部列表末尾。
@@ -1268,10 +1308,19 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
             return
         }
 
+        let hitNode = hitTest(worldPoint: worldPoint)
+        if let editor, navigationLineTool.placement != .idle {
+            navigationLineTool.pick(hitNode, editor: editor)
+            setPointingCursor(false)
+            needsDisplay = true
+            return
+        }
+
         // 折叠控件是开关：每次按下都应该翻转，不能因为系统把连续点击合并成
         // clickCount 2/3/4 就丢弃中间那些点击。这里也不提前中断落位动画，
         // 交给新的转场从当前可见位置续接，连点才会跟手。
         if let editor, let controlID = collapseControlID(at: worldPoint) {
+            dismissNavigationLineTool()
             editor.toggleCollapse(controlID)
             needsDisplay = true
             return
@@ -1279,8 +1328,14 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
 
         // 这里不再 stopFrameAnimation()：点在节点/空白处只是选择，不该让整张图瞬间落位。
         // 真正开始拖拽时才会收口（见 mouseDragged）。
+        if hitNode == nil, let editor, let line = navigationLine(at: worldPoint) {
+            navigationLineTool.select(line, at: worldPoint, editor: editor, edit: event.clickCount == 2)
+            needsDisplay = true
+            return
+        }
+        if navigationLineTool.selectedID != nil { dismissNavigationLineTool() }
         if event.clickCount == 2 {
-            if let id = hitTest(worldPoint: worldPoint) {
+            if let id = hitNode {
                 beginEditing(id)
             } else {
                 addHeadAtEmptySpace(at: worldPoint)
@@ -1288,7 +1343,7 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
             return
         }
 
-        if let id = hitTest(worldPoint: worldPoint) {
+        if let id = hitNode {
             hoveredConnectorParentID = nil
             let additive = isAdditiveSelection(event)
             let wasSelected = editor?.selection.contains(id) ?? false
@@ -1341,8 +1396,13 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let drag else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if navigationLineTool.isBending {
+            navigationLineTool.drag(to: viewToWorld(point), zoom: camera.zoom)
+            needsDisplay = true
+            return
+        }
+        guard let drag else { return }
         switch drag {
         case .pan(let startPoint, let startCenter):
             camera.center.x = startCenter.x - (point.x - startPoint.x) / camera.zoom
@@ -1434,6 +1494,12 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let editor, navigationLineTool.isBending {
+            let point = convert(event.locationInWindow, from: nil)
+            navigationLineTool.finishDrag(at: viewToWorld(point), zoom: camera.zoom, editor: editor)
+            needsDisplay = true
+            return
+        }
         guard let drag else { return }
         switch drag {
         case .pan:
@@ -1960,7 +2026,14 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     override func rightMouseDown(with event: NSEvent) {
         guard !isReadOnly else { return }
         let point = convert(event.locationInWindow, from: nil)
+        dismissNavigationLineTool()
         guard let id = hitTest(viewPoint: point) else {
+            let world = viewToWorld(point)
+            if let editor, let line = navigationLine(at: world) {
+                navigationLineTool.select(line, at: world, editor: editor, edit: true)
+                needsDisplay = true
+                return
+            }
             if let editor, !editor.selection.isEmpty { editor.clearSelection() }
             needsDisplay = true
             NSMenu.popUpContextMenu(canvasContextMenu(), with: event, for: self)
@@ -2000,6 +2073,9 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
         let menu = NSMenu()
         menu.addItem(menuItem(loc("添加子主题"), #selector(menuAddChild)))
         menu.addItem(menuItem(loc("编辑文字"), #selector(menuEdit)))
+        if editor?.map.supportsNavigationLines == true {
+            menu.addItem(menuItem(loc("从此节点添加导航线"), #selector(menuBeginNavigationLine)))
+        }
 
         if let editor, !editor.map.children(of: id).isEmpty {
             let collapsed = editor.map.node(id)?.collapsed == true
@@ -2114,6 +2190,11 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     @objc private func menuAddChild() {
         guard let id = editor?.selection.first, let newID = editor?.addChild(to: id) else { return }
         focusNewNode(newID)
+    }
+
+    @objc private func menuBeginNavigationLine() {
+        guard let source = editor?.selection.first else { return }
+        beginNavigationLine(from: source)
     }
 
     @objc private func menuEdit() {
@@ -2274,6 +2355,23 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
             return
         }
         onUserInteraction?()
+
+        if event.keyCode == 53, navigationLineTool.placement != .idle || navigationLineTool.selectedID != nil {
+            dismissNavigationLineTool()
+            return
+        }
+        if navigationLineTool.selectedID != nil {
+            switch event.keyCode {
+            case 51, 117:
+                navigationLineTool.deleteSelected(in: editor)
+                needsDisplay = true
+                return
+            case 36, 76:
+                navigationLineTool.isEditing = true
+                return
+            default: break
+            }
+        }
 
         if let action = ShortcutStore.shared.action(for: event, scope: .canvas) {
             perform(action, in: editor)

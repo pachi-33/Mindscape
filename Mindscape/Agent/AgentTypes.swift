@@ -97,6 +97,24 @@ struct AgentNodeDTO: Encodable {
     }
 }
 
+struct AgentNavigationLineDTO: Encodable {
+    let id: UUID
+    let sourceId: UUID
+    let targetId: UUID
+    let direction: NavigationLineDirection
+    let label: String
+    let bendOffset: Double
+
+    init(_ line: NavigationLine) {
+        id = line.id
+        sourceId = line.sourceID
+        targetId = line.targetID
+        direction = line.direction
+        label = line.label
+        bendOffset = line.bendOffset
+    }
+}
+
 struct AgentMapDTO: Encodable {
     let id: String
     let title: String
@@ -107,6 +125,7 @@ struct AgentMapDTO: Encodable {
     let updatedAt: Date
     let rootIds: [String]
     let nodes: [AgentNodeDTO]
+    let navigationLines: [AgentNavigationLineDTO]
     let sequenceSource: String?
 
     init(map: MindMap, folderID: UUID?) {
@@ -119,6 +138,7 @@ struct AgentMapDTO: Encodable {
         updatedAt = map.updatedAt
         rootIds = map.rootIDs.map(\.uuidString)
         nodes = map.nodes.map(AgentNodeDTO.init)
+        navigationLines = map.navigationLines.map(AgentNavigationLineDTO.init)
         sequenceSource = map.sequenceSource
     }
 }
@@ -229,6 +249,20 @@ struct AgentUpdateNodeBody: Decodable {
 struct AgentMoveNodeBody: Decodable {
     let parentId: String?
     let index: Int?
+}
+
+struct AgentCreateNavigationLineBody: Decodable {
+    let sourceId: UUID
+    let targetId: UUID
+    let direction: NavigationLineDirection?
+    let label: String?
+    let bendOffset: Double?
+}
+
+struct AgentUpdateNavigationLineBody: Decodable {
+    let direction: NavigationLineDirection?
+    let label: String?
+    let bendOffset: Double?
 }
 
 struct AgentExportBody: Decodable {

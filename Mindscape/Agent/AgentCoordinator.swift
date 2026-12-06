@@ -132,9 +132,11 @@ final class AgentCoordinator {
         if case .running = state { return }
 
         do {
-            let service = AgentService(store: app.store, beforeReadingSequence: { [weak app] documentID in
-                guard let editor = app?.editor, editor.map.id == documentID else { return }
-                try editor.flushPendingSequenceSave()
+            let service = AgentService(store: app.store, flushPendingDocument: { [weak app] documentID in
+                guard let editor = app?.editor, editor.map.id == documentID else { return false }
+                return try editor.flushPendingSave()
+            }, onNavigationLinesChange: { [weak app] map in
+                app?.applyExternalNavigationLines(from: map)
             }) { [weak app] documentID in
                 app?.reloadAfterExternalChange(documentID: documentID)
             }

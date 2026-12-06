@@ -1,6 +1,6 @@
 ---
 name: mindscape
-description: Create, edit, and export Mindscape mind maps and UML sequence diagrams through the local OpenAPI gateway. Use when the user asks for a mind map, sequence diagram, brainstorm, project plan, meeting notes, outline, or export.
+description: Create, edit, and export Mindscape mind maps and UML sequence diagrams through the local OpenAPI gateway. Use when the user asks for a mind map, a reading path with navigation lines (导航线), sequence diagram, brainstorm, project plan, meeting notes, outline, or export.
 ---
 
 # Mindscape
@@ -49,6 +49,8 @@ The gateway is stopped by default and after 10 idle minutes. `mindscape` starts 
 | Read full map (IDs) | `GET /v1/maps/{mapId}` |
 | Replace UML sequence source | `PATCH /v1/maps/{mapId}` with `sequenceSource` |
 | Add / update / move / delete node | `POST .../nodes` · `PATCH/DELETE .../nodes/{nodeId}` · `POST .../nodes/{nodeId}/move` |
+| Read or add navigation lines | `GET/POST /v1/maps/{mapId}/navigation-lines` |
+| Read, annotate, reverse or delete a line | `GET/PATCH/DELETE /v1/maps/{mapId}/navigation-lines/{lineId}` |
 | Bulk create/edit | `POST /v1/maps/{mapId}/batch` (≤ 500 ops) |
 | Export | `POST /v1/maps/{mapId}/export` |
 | Import | `POST /v1/import` |
@@ -108,6 +110,18 @@ Content-Type: application/json
 - Use `""` for `icon` or `color` to clear them.
 - `PATCH /v1/maps/<map-id>` changes title, layout, theme, or folder.
 - `POST /v1/maps/<map-id>/nodes/<node-id>/move` moves a node; the gateway rejects cycles.
+
+### Guide readers with navigation lines (导航线)
+
+Use navigation lines to connect existing nodes in a reading order, including across branches of a `logicRight` or `logicLeft` map. Read the map to identify the source and target node IDs and inspect existing `navigationLines`. A forward arrow points from source to target. Use `reverse` for the opposite direction or `both` for arrows at both ends. The optional label appears on the curve. Use `--bend-offset <points>` (HTTP field `bendOffset`) to shift the automatic bend perpendicular to the endpoints. Offsets range from −4096 to 4096 points. Positive and negative values move in opposite directions. Zero restores the automatic bend.
+
+```bash
+mindscape line add <map-id> --from <first-node-id> --to <next-node-id> --label "接下来读这个例子"
+mindscape line set <map-id> <line-id> --direction reverse --label "回顾定义"
+mindscape line list <map-id>
+```
+
+For HTTP, send `{"sourceId":"<first-node-id>","targetId":"<next-node-id>","direction":"forward","label":"接下来读这个例子"}` to `POST /v1/maps/{mapId}/navigation-lines`. Keep the returned line ID for edits. Use an empty label to clear it.
 
 ### Draw a UML sequence diagram
 

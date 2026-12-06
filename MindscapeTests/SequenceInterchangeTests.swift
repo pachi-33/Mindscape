@@ -43,7 +43,10 @@ final class SequenceInterchangeTests: XCTestCase {
         let folder = try store.createFolder(name: "项目", parentID: nil)
         var changes: [UUID?] = []
         var flushes = 0
-        let service = AgentService(store: store, beforeReadingSequence: { _ in flushes += 1 }) {
+        let service = AgentService(store: store, flushPendingDocument: { _ in
+            flushes += 1
+            return false
+        }) {
             changes.append($0)
         }
         let sequence = try payload(send(service, "POST", "/v1/maps", [
@@ -103,9 +106,9 @@ final class SequenceInterchangeTests: XCTestCase {
         let map = MapTemplate.sequence.makeMap(themeID: MapTheme.defaultThemeID, layout: .mindMap)
         try store.save(map)
         let editor = MapEditor(map: map, store: store)
-        let service = AgentService(store: store, beforeReadingSequence: { id in
+        let service = AgentService(store: store, flushPendingDocument: { id in
             XCTAssertEqual(id, editor.map.id)
-            try editor.flushPendingSequenceSave()
+            return try editor.flushPendingSave()
         }) { _ in }
         let path = "/v1/maps/\(map.id.uuidString)"
         editor.setSequenceSource(validSource)

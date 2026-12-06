@@ -1,5 +1,37 @@
 import Foundation
 
+enum NavigationLineDirection: String, Codable, CaseIterable, Sendable {
+    case forward, reverse, both
+}
+
+struct NavigationLine: Identifiable, Codable, Equatable, Sendable {
+    static let bendRange: ClosedRange<Double> = -4096...4096
+
+    var id = UUID()
+    var sourceID: UUID
+    var targetID: UUID
+    var direction: NavigationLineDirection = .forward
+    var label = ""
+    /// Signed displacement from the automatic curve in canvas coordinates.
+    var bendOffset: Double = 0
+
+    static func clampedBendOffset(_ offset: Double) -> Double {
+        min(max(offset, bendRange.lowerBound), bendRange.upperBound)
+    }
+}
+
+extension NavigationLine {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        sourceID = try values.decode(UUID.self, forKey: .sourceID)
+        targetID = try values.decode(UUID.self, forKey: .targetID)
+        direction = try values.decodeIfPresent(NavigationLineDirection.self, forKey: .direction) ?? .forward
+        label = try values.decodeIfPresent(String.self, forKey: .label) ?? ""
+        bendOffset = Self.clampedBendOffset(try values.decodeIfPresent(Double.self, forKey: .bendOffset) ?? 0)
+    }
+}
+
 struct MindMap: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var title: String = String(localized: "未命名导图")
@@ -17,7 +49,13 @@ struct MindMap: Identifiable, Codable, Equatable, Sendable {
     /// 空字符串也是时序图。旧文档缺少该字段时，继续使用树形编辑器。
     var sequenceSource: String?
 
+    var navigationLines: [NavigationLine] = []
+
     var isSequence: Bool { sequenceSource != nil }
+
+    var supportsNavigationLines: Bool {
+        !isSequence && (layout == .logicLeft || layout == .logicRight)
+    }
 
     /// 旧数据没有这个字段时，默认保留用户已经排好的左右分支。
     var resolvedMindMapLayoutMode: MindMapLayoutMode {
@@ -130,6 +168,11 @@ struct MindMap: Identifiable, Codable, Equatable, Sendable {
         nodes.first(where: { $0.id == id })
     }
 
+    mutating func removeNodes(withIDs ids: Set<UUID>) {
+        nodes.removeAll { ids.contains($0.id) }
+        navigationLines.removeAll { ids.contains($0.sourceID) || ids.contains($0.targetID) }
+    }
+
     func children(of id: UUID) -> [MindNode] {
         nodes.filter { $0.parentID == id }.sorted { $0.order < $1.order }
     }
@@ -198,5 +241,23 @@ struct MindMap: Identifiable, Codable, Equatable, Sendable {
     static func blank(title: String = String(localized: "未命名导图"), themeID: String = MapTheme.defaultThemeID, layout: MapLayout = .mindMap) -> MindMap {
         let root = MindNode(parentID: nil, text: String(localized: "中心主题"), order: 0)
         return MindMap(title: title, nodes: [root], layout: layout, themeID: themeID)
+    }
+}
+
+extension MindMap {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        nodes = try values.decode([MindNode].self, forKey: .nodes)
+        layout = try values.decode(MapLayout.self, forKey: .layout)
+        mindMapLayoutMode = try values.decodeIfPresent(MindMapLayoutMode.self, forKey: .mindMapLayoutMode)
+        themeID = try values.decode(String.self, forKey: .themeID)
+        lightThemeID = try values.decodeIfPresent(String.self, forKey: .lightThemeID)
+        darkThemeID = try values.decodeIfPresent(String.self, forKey: .darkThemeID)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        sequenceSource = try values.decodeIfPresent(String.self, forKey: .sequenceSource)
+        navigationLines = try values.decodeIfPresent([NavigationLine].self, forKey: .navigationLines) ?? []
     }
 }

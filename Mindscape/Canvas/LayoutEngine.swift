@@ -104,6 +104,9 @@ enum LayoutEngine {
         for rect in result.frames.values {
             union = union.union(rect)
         }
+        for geometry in NavigationLineGeometry.lines(in: map, frames: result.frames) {
+            union = union.union(geometry.bounds)
+        }
         result.bounds = union.isNull ? .zero : union.insetBy(dx: -60, dy: -50)
         return result
     }
