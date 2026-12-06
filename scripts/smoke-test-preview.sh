@@ -26,6 +26,7 @@ app, work = map(Path, sys.argv[1:])
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
 if info.get('MindscapePackagedStartupCheckVersion') != 1:
     sys.exit('Unsupported packaged startup check; app was not launched.')
+subprocess.run(['codesign', '--verify', '--deep', '--strict', '--all-architectures', str(app)], check=True)
 env = {key: value for key, value in os.environ.items() if not key.startswith('DYLD_')}
 env.update(CFFIXED_USER_HOME=str(work / 'profile'), TMPDIR=str(work / 'tmp'))
 binary = app / 'Contents/MacOS' / info['CFBundleExecutable']
