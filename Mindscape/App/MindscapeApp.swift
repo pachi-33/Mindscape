@@ -21,6 +21,23 @@ final class MindscapeAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum MindscapeEntryPoint {
+    @MainActor
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == "--verify-packaged-startup" {
+            do {
+                try PackagedStartupCheck.run()
+                print("Mindscape packaged startup verified")
+            } catch {
+                FileHandle.standardError.write(Data("Packaged startup failed: \(error)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
+        MindscapeApp.main()
+    }
+}
+
 struct MindscapeApp: App {
     @NSApplicationDelegateAdaptor(MindscapeAppDelegate.self) private var delegate
     @State private var app = AppModel()
