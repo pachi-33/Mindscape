@@ -2,6 +2,18 @@
 
 自动更新目录为 `https://raw.githubusercontent.com/pachi-33/Mindscape/main/updates/appcast.xml`，更新 ZIP 由 [自有仓库 Releases](https://github.com/pachi-33/Mindscape/releases) 提供。旧客户端要先从该发布页手动安装一次带新更新器的版本。过渡版沿用应用标识及现有文稿库。
 
+## Ad-hoc 预览包
+
+没有 Developer ID 的预发布构建使用仓库里的打包脚本。它读取 `project.yml` 中的预发布版本号和构建号，从配置的 Sparkle 账户读取公钥，并生成通用架构的应用 ZIP、DMG、DMG 校验和与 CLI ZIP。
+
+```sh
+SPARKLE_ACCOUNT=mindscape-pachi-33-preview bash scripts/package-preview.sh
+```
+
+脚本默认写入 `dist/preview.*/assets`。可将一个空目录作为参数指定输出位置，使用 `PREVIEW_PACKAGES` 指定现有的 SwiftPM 缓存，或用 `MINDSCAPE_UPDATE_PUBLIC_KEY` 提供已核对的公钥。预览版的宿主应用采用 ad-hoc 签名，保留 Sparkle 上游框架与辅助程序的签名。正式版本继续采用下方的 Developer ID 与公证流程。
+
+打包脚本会解压最终 ZIP，并从只读 DMG 复制应用，在临时目录运行已签名的应用可执行文件，验证 Sparkle 加载和独立 SQLite 测试文稿库的读写。此检查无需打开窗口。需要单独复验下载的附件时，运行 `bash scripts/smoke-test-preview.sh /path/to/Mindscape-VERSION.zip`。完成校验后，用预览通道的既有密钥签署最终 ZIP 和更新目录，核对归档长度、签名与公钥后再发布。beta.7 可以跨版本发现 beta.9；遇到启动即退出问题的 beta.8 用户需要手动安装修复版，以恢复应用内更新。
+
 ## 正式发布
 
 发布机需要 Xcode、XcodeGen、Python 3、已登录的 GitHub CLI、Developer ID Application 签名身份和已配置的 `notarytool` 钥匙串配置。用 Sparkle 官方同版本的 `generate_keys --account <专用账户>` 初始化发布签名密钥。将私钥保存在受控签名环境中。后续版本使用同一更新密钥。

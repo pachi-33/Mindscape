@@ -46,6 +46,7 @@ targets:
       path: build/Mindscape-Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        MindscapePackagedStartupCheckVersion: 1
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSApplicationCategoryType: public.app-category.productivity
@@ -68,8 +69,8 @@ targets:
         MINDSCAPE_UPDATE_FEED: https://raw.githubusercontent.com/pachi-33/Mindscape/main/updates/appcast.xml
         MINDSCAPE_UPDATE_PUBLIC_KEY: ""
         PRODUCT_NAME: Mindscape
-        MARKETING_VERSION: "0.8.0-beta.8"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "0.8.0-beta.9"
+        CURRENT_PROJECT_VERSION: "21"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Mindscape"
