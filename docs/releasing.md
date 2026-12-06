@@ -14,6 +14,12 @@ SPARKLE_ACCOUNT=mindscape-pachi-33-preview bash scripts/package-preview.sh
 
 打包脚本会解压最终 ZIP，并从只读 DMG 复制应用，在临时目录运行已签名的应用可执行文件，验证 Sparkle 加载和独立 SQLite 测试文稿库的读写。此检查无需打开窗口。需要单独复验下载的附件时，运行 `bash scripts/smoke-test-preview.sh /path/to/Mindscape-VERSION.zip`。完成校验后，用预览通道的既有密钥签署最终 ZIP 和更新目录，核对归档长度、签名与公钥后再发布。beta.7 可以跨版本发现 beta.9；遇到启动即退出问题的 beta.8 用户需要手动安装修复版，以恢复应用内更新。
 
+### beta.8 启动故障复盘
+
+beta.8 的 ad-hoc 宿主启用了 hardened runtime。macOS 在加载嵌入的 Sparkle 时要求可接受的团队签名，dyld 在应用读取文稿数据库之前终止了进程。发布时的静态签名、双架构和更新签名校验全部通过，原有 CI 也通过了 Debug 测试。它们都没有执行最终预览包的主程序。
+
+Intel CI 现在从 ZIP 和 DMG 取出应用并启动。随后在临时副本中重建一个能通过静态签名检查、却不能加载依赖的应用，验证发布检查能发现故障。更新目录的 PR 还会在 Apple Silicon 上使用旧版内置公钥验证目录，从条目指定的 GitHub Release 下载 ZIP，验签后运行这份下载件。临时测试库与用户文稿库相互独立。
+
 ## 正式发布
 
 发布机需要 Xcode、XcodeGen、Python 3、已登录的 GitHub CLI、Developer ID Application 签名身份和已配置的 `notarytool` 钥匙串配置。用 Sparkle 官方同版本的 `generate_keys --account <专用账户>` 初始化发布签名密钥。将私钥保存在受控签名环境中。后续版本使用同一更新密钥。
