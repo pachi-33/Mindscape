@@ -4,6 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>Mindscape Updates</title>
     <item>
+      <title>Mindscape 0.8.0-beta.10</title>
+      <link>https://github.com/pachi-33/Mindscape/releases/tag/v0.8.0-beta.10</link>
+      <description sparkle:format="plain-text">左右逻辑图默认使用紧凑排版，支持按图关闭。标准和紧凑模式根据节点尺寸自动调整间距，编辑时自动重新排版。
+</description>
+      <pubDate>Tue, 15 Dec 2026 02:12:22 +0000</pubDate>
+      <sparkle:version>22</sparkle:version>
+      <sparkle:shortVersionString>0.8.0-beta.10</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>beta</sparkle:channel>
+      <enclosure url="https://github.com/pachi-33/Mindscape/releases/download/v0.8.0-beta.10/Mindscape-0.8.0-beta.10.zip" length="6547007" type="application/octet-stream" sparkle:edSignature="G89YBxLFynrJbQPzuEPXF8ZNQ0ylKwS9gjOgAOdl594cFIL0A36H9ls7wbsU/A8DgkAt6zSm0PXTqdC7VXhnBA=="></enclosure>
+    </item>
+    <item>
       <title>Mindscape 0.8.0-beta.9</title>
       <link>https://github.com/pachi-33/Mindscape/releases/tag/v0.8.0-beta.9</link>
       <description sparkle:format="plain-text">修复 beta.8 在启动时加载更新框架失败、主窗口无法打开的问题。保留已有文稿库、快照和逻辑图导航线。能正常启动的 beta 用户可在应用内更新；已经无法打开 beta.8 的用户，请从本次发布下载 DMG，替换「应用程序」中的 Mindscape 后打开。
@@ -121,6 +133,6 @@ DMG 用于手动安装，ZIP 用于应用内更新。
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: naSI55hqUyGzrxNdAP1/8Ahf9wicJUOyKNnnFl7I/jFUOTPB69g5jmiGVpmnPFo1Pn01GzfsfLZiF0T1F+S8Ag==
-length: 10211
+edSignature: A94Q8vSo3tyHbyc/tOZdleUNDF9Rj1G2/XUQzhJbfLPHKlVlI9orjNUkdT+IT0gyz7fibBiYPYmCY+w54hNrCQ==
+length: 11171
 -->
