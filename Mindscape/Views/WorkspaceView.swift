@@ -48,6 +48,17 @@ struct MapCanvasRepresentable: NSViewRepresentable {
     }
 }
 
+struct CompactLogicLayoutToggle: View {
+    let editor: MapEditor
+
+    var body: some View {
+        Toggle("紧凑排版", isOn: Binding(
+            get: { editor.map.compactLogicLayout },
+            set: { editor.setCompactLogicLayout($0) }
+        ))
+    }
+}
+
 struct WorkspaceView: View {
     @Environment(AppModel.self) private var app
     @Bindable var editor: MapEditor
@@ -396,7 +407,10 @@ struct WorkspaceView: View {
                         }
                     }
                 }
-                if editor.map.layout == .mindMap {
+                if editor.map.isLogicMap {
+                    Divider()
+                    CompactLogicLayoutToggle(editor: editor)
+                } else if editor.map.layout == .mindMap {
                     Divider()
                     ForEach(MindMapLayoutMode.allCases) { mode in
                         Button {

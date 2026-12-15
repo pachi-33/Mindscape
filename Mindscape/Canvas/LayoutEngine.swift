@@ -89,6 +89,7 @@ enum LayoutEngine {
             children: childrenMap,
             collapsed: Set(map.nodes.filter(\.collapsed).map(\.id)),
             mindMapMode: map.resolvedMindMapLayoutMode,
+            compactLogicLayout: map.isLogicMap && map.compactLogicLayout,
             frames: [:]
         )
 
@@ -115,12 +116,10 @@ enum LayoutEngine {
         switch style {
         case .mindMap:
             layoutMindMap(rootID: rootID, &ctx)
-        case .logicRight:
-            layoutLogic(rootID: rootID, direction: 1, &ctx)
-        case .logicLeft:
-            layoutLogic(rootID: rootID, direction: -1, &ctx)
+        case .logicRight, .logicLeft:
+            layoutLogic(rootID: rootID, direction: style == .logicRight ? 1 : -1, &ctx)
         case .braceMap:
-            layoutLogic(rootID: rootID, direction: 1, &ctx)
+            layoutFixedRight(rootID: rootID, &ctx)
         case .orgChart, .tree:
             layoutOrg(rootID: rootID, &ctx)
         case .timeline:
@@ -136,14 +135,7 @@ enum LayoutEngine {
         var cursorY: CGFloat = 0
 
         for root in roots {
-            var island = Context(
-                byID: base.byID,
-                sizes: base.sizes,
-                children: base.children,
-                collapsed: base.collapsed,
-                mindMapMode: base.mindMapMode,
-                frames: [:]
-            )
+            var island = base
             layoutIsland(rootID: root, style: style, &island)
             guard let bounds = union(of: island.frames.values) else { continue }
 
@@ -176,6 +168,7 @@ enum LayoutEngine {
         let children: [UUID: [UUID]]
         let collapsed: Set<UUID>
         let mindMapMode: MindMapLayoutMode
+        let compactLogicLayout: Bool
         var frames: [UUID: CGRect]
 
         func size(_ id: UUID) -> CGSize { sizes[id] ?? CGSize(width: 100, height: 40) }
@@ -327,28 +320,177 @@ enum LayoutEngine {
         }
     }
 
-    // MARK: - Logic / brace
+    // MARK: - Logic
+
+    private struct LogicEntry {
+        let id: UUID
+        let x: CGFloat
+        let size: CGSize
+        var y: CGFloat = 0
+        var children = 0..<0
+
+        // 单行节点沿用原有留白，多行节点按实际高度增加，避免长文把分支撑得过散。
+        var paddedHeight: CGFloat {
+            let margin = min(max(size.height / 5, vGap / 2), 14)
+            return size.height + 2 * margin
+        }
+
+        func childGap(isRoot: Bool, averageChildWidth: CGFloat) -> CGFloat {
+            let base = isRoot ? rootGap : hGap
+            let parentExtra = size.width - NodeMeasurer.minimumWidth(level: isRoot ? 0 : 1)
+            let childExtra = averageChildWidth - NodeMeasurer.minimumWidth(level: 1)
+            return base + min(base / 4, ((parentExtra + childExtra) / 8).rounded())
+        }
+    }
+
+    /// 同层节点宽度不同，后代可能跨列。用画布上的 8 点宽竖条记录整棵子树的外沿。
+    private struct LogicContour {
+        private static let bandWidth: CGFloat = 8
+        private var bands: [Int: ClosedRange<CGFloat>] = [:]
+        // 改变相对原点即可让父节点居中，无需挪动整棵子树。
+        var center: CGFloat = 0
+
+        private mutating func include(_ span: ClosedRange<CGFloat>, in column: Int) {
+            if let old = bands[column] {
+                bands[column] = min(old.lowerBound, span.lowerBound)...max(old.upperBound, span.upperBound)
+            } else {
+                bands[column] = span
+            }
+        }
+
+        mutating func reserve(from start: CGFloat, to end: CGFloat, halfHeight: CGFloat) {
+            let span = (center - halfHeight)...(center + halfHeight)
+            for column in Int(start / Self.bandWidth)..<Int(ceil(end / Self.bandWidth)) {
+                include(span, in: column)
+            }
+        }
+
+        /// 所有子节点共用起点和控制点横坐标。首尾两条曲线包住其余连线。
+        /// 两个坐标均单调，分段端点构成的矩形能覆盖整段贝塞尔曲线。
+        mutating func reserveConnectors(from x: CGFloat, gap: CGFloat, spread: CGFloat) {
+            let control = BeamGeometry.controlDistance(for: gap)
+            var previous = x
+            for step in 1...8 {
+                let t = CGFloat(step) / 8
+                let progress = t * t * (3 - 2 * t)
+                let next = x + progress * gap + 3 * t * (1 - t) * (1 - 2 * t) * control
+                // 留出线条本身的宽度，覆盖恰好落在竖条边界上的笔画。
+                reserve(from: previous - 2, to: next + 2, halfHeight: progress * spread + vGap / 2)
+                previous = next
+            }
+        }
+
+        /// 新分支要避开已排的所有分支，尤其是隔着一个短分支的深层节点。
+        mutating func append(_ other: inout LogicContour) -> CGFloat {
+            // 总是把较小的轮廓并入较大的轮廓，避免每一层都复制最深的分支。
+            let insertAbove = bands.count < other.bands.count
+            if insertAbove { swap(&self, &other) }
+            var shift = center - other.center
+            for (column, span) in other.bands {
+                guard let existing = bands[column] else { continue }
+                if insertAbove {
+                    shift = min(shift, existing.lowerBound - span.upperBound)
+                } else {
+                    shift = max(shift, existing.upperBound - span.lowerBound)
+                }
+            }
+            for (column, span) in other.bands {
+                include((span.lowerBound + shift)...(span.upperBound + shift), in: column)
+            }
+            let distance = abs(other.center + shift - center)
+            // 合并后的原点始终是第一个兄弟的中心。
+            if insertAbove { center = other.center + shift }
+            return distance
+        }
+    }
 
     private static func layoutLogic(rootID: UUID, direction: CGFloat, _ ctx: inout Context) {
+        // 先统一向右展开。按广度优先顺序记录可见节点，兄弟在数组中连续。
+        var entries = [LogicEntry(id: rootID, x: 0, size: ctx.size(rootID))]
+        var visited: Set<UUID> = [rootID]
+        var index = 0
+        while index < entries.count {
+            let entry = entries[index]
+            let children = ctx.isCollapsed(entry.id) ? [] : ctx.kids(entry.id).filter { visited.insert($0).inserted }
+            if !children.isEmpty {
+                let start = entries.count
+                let average = children.reduce(CGFloat.zero) { $0 + ctx.size($1).width } / CGFloat(children.count)
+                let x = entry.x + entry.size.width + entry.childGap(isRoot: index == 0, averageChildWidth: average)
+                for child in children {
+                    entries.append(LogicEntry(id: child, x: x, size: ctx.size(child)))
+                }
+                entries[index].children = start..<entries.count
+            }
+            index += 1
+        }
+
+        if ctx.compactLogicLayout {
+            compactLogicOffsets(&entries, ctx)
+        } else {
+            standardLogicOffsets(&entries)
+        }
+
+        for i in entries.indices {
+            let entry = entries[i]
+            let size = entry.size
+            let x = direction > 0 ? entry.x : -entry.x - size.width
+            ctx.frames[entry.id] = CGRect(x: x, y: entry.y - size.height / 2, width: size.width, height: size.height)
+            for child in entry.children { entries[child].y += entry.y }
+        }
+    }
+
+    // 标准模式按含留白的子树总高度分区，兄弟分支在所有层级都独占空间。
+    private static func standardLogicOffsets(_ entries: inout [LogicEntry]) {
+        var heights = Array(repeating: CGFloat.zero, count: entries.count)
+        for i in entries.indices.reversed() {
+            let children = entries[i].children
+            let total = children.reduce(CGFloat.zero) { $0 + heights[$1] }
+            heights[i] = max(entries[i].paddedHeight, total)
+            var top = -total / 2
+            for child in children {
+                entries[child].y = top + heights[child] / 2
+                top += heights[child]
+            }
+        }
+    }
+
+    // 自底向上合并已包含留白的轮廓，记录子节点相对父节点的纵向偏移。
+    private static func compactLogicOffsets(_ entries: inout [LogicEntry], _ ctx: Context) {
+        var contours = Array(repeating: LogicContour(), count: entries.count)
+        for i in entries.indices.reversed() {
+            let entry = entries[i]
+            let edge = entry.x + entry.size.width
+            var contour = LogicContour()
+            if let first = entry.children.first {
+                swap(&contour, &contours[first])
+                var lastY: CGFloat = 0
+                for child in entry.children.dropFirst() {
+                    lastY = contour.append(&contours[child])
+                    entries[child].y = lastY
+                    contours[child] = LogicContour()
+                }
+                let spread = lastY / 2
+                for child in entry.children { entries[child].y -= spread }
+                contour.center += spread
+                contour.reserveConnectors(from: edge, gap: entries[first].x - edge, spread: spread)
+            }
+            contour.reserve(from: entry.x, to: edge, halfHeight: entry.paddedHeight / 2)
+            if !ctx.kids(entry.id).isEmpty {
+                let end = edge + NodeControlGeometry.horizontalOffset + NodeControlGeometry.hitRadius
+                contour.reserve(from: edge, to: end, halfHeight: NodeControlGeometry.hitRadius + vGap / 2)
+            }
+            contours[i] = contour
+        }
+    }
+
+    /// 括号图和自由布局仍沿用固定间距。
+    private static func layoutFixedRight(rootID: UUID, _ ctx: inout Context) {
         let rootSize = ctx.size(rootID)
-        let rootX = direction > 0 ? 0 : -rootSize.width
-        let rootRect = CGRect(x: rootX, y: -rootSize.height / 2, width: rootSize.width, height: rootSize.height)
+        let rootRect = CGRect(x: 0, y: -rootSize.height / 2, width: rootSize.width, height: rootSize.height)
         ctx.frames[rootID] = rootRect
         guard !ctx.isCollapsed(rootID) else { return }
 
-        let kids = ctx.kids(rootID)
-        let total = kids.reduce(CGFloat(0)) { $0 + subtreeHeight($1, &ctx) } + vGap * CGFloat(max(kids.count - 1, 0))
-        var top = -total / 2
-        for kid in kids {
-            let height = subtreeHeight(kid, &ctx)
-            let center = top + height / 2
-            if direction > 0 {
-                placeRight(id: kid, x: rootRect.maxX + rootGap, centerY: center, &ctx)
-            } else {
-                placeLeft(id: kid, x: rootRect.minX - rootGap, centerY: center, &ctx)
-            }
-            top += height + vGap
-        }
+        placeColumn(ctx.kids(rootID), x: rootRect.maxX + rootGap, direction: 1, centerY: 0, &ctx)
     }
 
     // MARK: - Org / tree
@@ -430,7 +572,7 @@ enum LayoutEngine {
 
     private static func layoutFree(rootID: UUID, _ ctx: inout Context) {
         // 先用逻辑图给出默认位置，用户拖动后再覆盖
-        layoutLogic(rootID: rootID, direction: 1, &ctx)
+        layoutFixedRight(rootID: rootID, &ctx)
         for id in subtreeIDs(of: rootID, in: ctx) {
             guard let position = ctx.byID[id]?.position else { continue }
             let size = ctx.size(id)

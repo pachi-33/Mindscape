@@ -27,6 +27,12 @@ struct RenderSelection {
     var selectedNavigationLineID: UUID?
 }
 
+enum BeamGeometry {
+    static func controlDistance(for gap: CGFloat) -> CGFloat {
+        max(gap * 0.45, 22)
+    }
+}
+
 enum MapRenderer {
     // MARK: - Background
 
@@ -260,11 +266,11 @@ enum MapRenderer {
         }
     }
 
-    private static func beamPath(from parent: CGRect, to child: CGRect) -> NSBezierPath {
+    static func beamPath(from parent: CGRect, to child: CGRect) -> NSBezierPath {
         let toRight = child.midX >= parent.midX
         let start = CGPoint(x: toRight ? parent.maxX : parent.minX, y: parent.midY)
         let end = CGPoint(x: toRight ? child.minX : child.maxX, y: child.midY)
-        let distance = max(abs(end.x - start.x) * 0.45, 22)
+        let distance = BeamGeometry.controlDistance(for: abs(end.x - start.x))
         let direction: CGFloat = toRight ? 1 : -1
 
         let path = NSBezierPath()
