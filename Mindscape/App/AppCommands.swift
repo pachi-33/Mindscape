@@ -193,7 +193,10 @@ struct AppCommands: Commands {
                         app.editor?.setLayout(layout)
                     }
                 }
-                if app.editor?.map.layout == .mindMap {
+                if let editor = app.editor, editor.map.isLogicMap {
+                    Divider()
+                    CompactLogicLayoutToggle(editor: editor)
+                } else if app.editor?.map.layout == .mindMap {
                     Divider()
                     ForEach(MindMapLayoutMode.allCases) { mode in
                         Button(mode.title) {

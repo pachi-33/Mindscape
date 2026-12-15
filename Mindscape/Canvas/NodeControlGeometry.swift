@@ -5,6 +5,7 @@ import Foundation
 enum NodeControlGeometry {
     static let radius: CGFloat = 9
     static let hitRadius: CGFloat = 13
+    static let horizontalOffset: CGFloat = 18
 
     static func collapseControlCenter(for id: UUID, in map: MindMap, layout: LayoutResult) -> CGPoint? {
         guard let node = map.node(id), let rect = layout.frames[id] else { return nil }
@@ -52,7 +53,7 @@ enum NodeControlGeometry {
         }
 
         return CGPoint(
-            x: direction == .right ? rect.maxX + 18 : rect.minX - 18,
+            x: direction == .right ? rect.maxX + horizontalOffset : rect.minX - horizontalOffset,
             y: rect.midY
         )
     }

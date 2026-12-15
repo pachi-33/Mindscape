@@ -1100,6 +1100,11 @@ final class MapEditor {
         fitToken += 1
     }
 
+    func setCompactLogicLayout(_ enabled: Bool) {
+        guard map.isLogicMap, map.compactLogicLayout != enabled else { return }
+        mutate { $0.compactLogicLayout = enabled }
+    }
+
     /// 切换思维导图一级分支的排列方式。
     /// 切到「记住布局」时先把当前视觉上的左右侧固化下来；
     /// 切到「平衡布局」时清掉记录，之后每次布局都会自动平衡。

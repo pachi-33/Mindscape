@@ -78,6 +78,7 @@
 "分支排列" = "Branch Layout";
 "记住布局" = "Remember Layout";
 "平衡布局" = "Balanced Layout";
+"紧凑排版" = "Compact Layout";
 "保留你拖动后的左右分支" = "Keep the left/right branches where you dragged them";
 "自动平衡左右两侧，会改动你的布局" = "Balance both sides automatically; this can change your layout";
 "拖动节点可调整左右换边和上下顺序，子节点会跟随移动" = "Drag nodes to switch sides or reorder vertically; child branches follow.";

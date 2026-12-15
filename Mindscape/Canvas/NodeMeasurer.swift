@@ -195,12 +195,14 @@ enum NodeMeasurer {
         )
     }
 
+    static func minimumWidth(level: Int) -> CGFloat { level == 0 ? 120 : 74 }
+
     static func size(for node: MindNode, level: Int) -> CGSize {
         let font = font(level: level)
         let maxWidth: CGFloat = level == 0 ? 260 : 220
         let horizontalPadding: CGFloat = level == 0 ? 34 : 28
         let verticalPadding: CGFloat = level == 0 ? 30 : 22
-        let minWidth: CGFloat = level == 0 ? 120 : 74
+        let minWidth = minimumWidth(level: level)
         let minHeight: CGFloat = level == 0 ? 58 : 40
 
         // 图标 + 间距按两份计入宽度：文字居中后，左侧要放图标，

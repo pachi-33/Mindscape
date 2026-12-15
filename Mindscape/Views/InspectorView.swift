@@ -296,6 +296,11 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 7) {
                 sectionLabel("布局")
                 layoutPickerButton
+                if editor.map.isLogicMap {
+                    CompactLogicLayoutToggle(editor: editor)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
             }
 
             if editor.map.layout == .mindMap {

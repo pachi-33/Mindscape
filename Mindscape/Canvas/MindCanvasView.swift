@@ -2974,9 +2974,19 @@ final class MindCanvasView: NSView, NSTextViewDelegate, NSUserInterfaceValidatio
     /// 组字就不会提前折行、候选框也不会飘到节点外面。
     private func syncEditingText() {
         guard let textView = editTextView, let id = editingID, let editor,
-              let node = editor.map.node(id), node.text != textView.string else { return }
-        editor.setText(textView.string, for: id)
-        rebuildLayoutIfNeeded(force: true)
+              var node = editor.map.node(id), node.text != textView.string else { return }
+        let revision = editor.revision
+        node.text = textView.string
+        editor.setText(node.text, for: id)
+        // 只有这次文字编辑尚未反映在布局中，且节点外框不变时，才可复用整图几何。
+        if editor.map.isLogicMap, layoutDocumentID == editor.map.id,
+           layoutRevision == revision, editor.revision == revision + 1,
+           let level = layoutResult?.depths[id], let frame = layoutResult?.frames[id],
+           frame.size == NodeMeasurer.size(for: node, level: min(level, 2)) {
+            layoutRevision = editor.revision
+        } else {
+            rebuildLayoutIfNeeded(force: true)
+        }
         centerOnNode(id)
         needsDisplay = true
     }
